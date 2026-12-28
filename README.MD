@@ -1,112 +1,66 @@
 # CrossSync
 
-[![Status](https://img.shields.io/badge/status-WIP-orange)](https://github.com/MaximDvinov/CrossSync)
-[![Kotlin](https://img.shields.io/badge/kotlin-2.3.10-blue.svg?logo=kotlin)](http://kotlinlang.org)
-[![Compose](https://img.shields.io/badge/compose-1.12.0-blue.svg?logo=jetpackcompose)](https://www.jetbrains.com/lp/compose-multiplatform)
-![macOS](https://img.shields.io/badge/platform-macOS-blue)
-![Android](https://img.shields.io/badge/platform-android-green)
+**Your devices, in step.** CrossSync brings clipboard history and Android notifications to your Mac over a local network, without a cloud clipboard service.
 
-CrossSync is a Kotlin Multiplatform project for clipboard synchronization between macOS and Android devices over a local network, without cloud services.
+CrossSync is open source and actively developed. Features and platform support may change as the project evolves.
 
-## Current Features
-- macOS desktop app (Compose Desktop + system tray + quick-access window).
-- Native macOS 26+ app (SwiftUI on Apple Silicon, shared Kotlin ViewModels).
-- Android client (Compose) with QR-based pairing to Mac.
-- Local clipboard history with categories.
-- Support for text, formatted text (HTML/RTF), images, and files in local clipboard history.
-- LAN synchronization with encryption (text and formatted text).
-- Android notification synchronization to macOS over the local network.
-- macOS notification popup with notification text, app metadata, icons, images, avatars, grouping, and notification state.
-- Interactive notification actions, dismissal, and inline replies from macOS.
-- Settings: desktop auto-start, history auto-cleanup, quick history size, excluded applications.
-- Settings for notification synchronization and notification content visibility.
+![Native CrossSync clipboard history with sample content](landing/src/jsMain/resources/public/assets/screenshots/clipboard-dark.png)
 
-## Tech Stack
-- Kotlin Multiplatform, Compose Multiplatform
-- Ktor (server/client, WebSocket)
-- Koin
-- Room + SQLite
-- Gradle Wrapper 9.1.0
+## What it does
 
-## Module Structure
-- `desktopApp` - Compose Desktop client.
-- `macosApp` - native SwiftUI client for macOS 26+ on Apple Silicon.
-- `shared/macos` - Kotlin/Native framework for the SwiftUI client.
-- `androidApp` - Android client.
-- `landing` - Kobweb landing page (GitHub Pages ready).
-- `shared` - shared business logic and feature/data/domain modules.
-- `docs` - screenshots and supporting materials.
+- **Clipboard history:** keep copied text, formatted text, images and files in local history, and organize entries with categories.
+- **Clipboard sync:** share text and formatted text between Android and macOS over your local network.
+- **Android notifications on Mac:** view notifications, configure content visibility, and use supported actions, dismissals and inline replies.
+- **File transfer:** send files between Android and Mac and review transfer history.
+- **Screen sharing:** view the Android screen on your Mac, with optional session control when the required permissions are enabled.
+- **QR pairing:** connect Android to the desktop app on the same local network.
+- **Quick access:** open clipboard history with `⌘ Shift V` in the Compose desktop app.
+- **Personal controls:** configure history cleanup, excluded applications, notification synchronization and previews.
 
-## Project Checklist
-- [x] macOS desktop app
-- [x] Android client (MVP)
-- [x] QR pairing Android -> Mac
-- [x] Local clipboard history and categories
-- [x] Text/formatted-text synchronization over LAN
-- [x] macOS quick-access window hotkey (`Meta + Shift + V`)
-- [x] Basic sync and history cleanup settings
-- [x] Android notification synchronization to macOS
-- [x] Interactive notification actions and inline replies
-- [x] Notification sync and content visibility settings
-- [ ] Image and file synchronization across devices
-- [ ] Windows/Linux desktop support
-- [ ] Public release artifacts (.dmg/.apk) and release docs
+Availability can differ between the Compose desktop and native macOS apps. Windows and Linux support and public release artifacts remain works in progress.
 
-## Build Instructions
+## Get started
 
-### Requirements
-- JDK 21 for the desktop target (including the JVM bundled in macOS packages)
-- Android SDK installed (`local.properties` with `sdk.dir=...`)
-- macOS for running the desktop target
-
-### Build and Run for macOS
-1. Run desktop app:
-   ```bash
-   ./gradlew :desktopApp:run
-   ```
-2. Run in detached mode (Gradle process exits immediately):
-   ```bash
-   ./gradlew :desktopApp:runDetached
-   ```
-3. Build DMG:
-   ```bash
-   ./gradlew :desktopApp:packageDmg
-   ```
-   Output: `desktopApp/build/compose/binaries/main/dmg/`.
-
-### Native SwiftUI app for macOS 26+
+CrossSync currently targets Android and macOS. To build it locally, you need JDK 21, the Android SDK, and macOS for the desktop targets. Configure the Android SDK in `local.properties`.
 
 ```bash
-bash macosApp/scripts/package.sh
+# Run the Compose desktop app
+./gradlew :desktopApp:run
+
+# Build the Android debug APK
+./gradlew :androidApp:assembleDebug
 ```
 
-Apple Silicon only. Open `macosApp/CrossSync.xcodeproj` to run from Xcode. Build prerequisites, architecture, separate storage and validation are described in [macosApp/README.md](macosApp/README.md).
+The Android APK is written under `androidApp/build/outputs/`. Use `./gradlew :androidApp:installDebug` to install it on a connected device. To package the Compose desktop app as a DMG, run `./gradlew :desktopApp:packageDmg`.
 
-### Build for Android
-1. Debug APK:
-   ```bash
-   ./gradlew :androidApp:assembleDebug
-   ```
-2. Install debug build to a connected device:
-   ```bash
-   ./gradlew :androidApp:installDebug
-   ```
-3. Release APK:
-   ```bash
-   ./gradlew :androidApp:assembleRelease
-   ```
-4. Release AAB:
-   ```bash
-   ./gradlew :androidApp:bundleRelease
-   ```
-   Artifacts: `androidApp/build/outputs/`.
+The native SwiftUI app supports macOS 26+ on Apple Silicon. See [macosApp/README.md](macosApp/README.md) for its setup, architecture and packaging instructions.
 
-## Screenshot
-![CrossSync macOS window](docs/mac_clipboard.png)
+## Project structure
 
-## Status
-The project is actively developed and currently in WIP stage.
+| Path | Purpose |
+| --- | --- |
+| `androidApp` | Android application |
+| `desktopApp` | Compose Desktop application |
+| `macosApp` | Native SwiftUI application |
+| `shared/macos` | Kotlin/Native bridge for the native app |
+| `shared` | Shared feature, domain and data modules |
+| `landing` | Kobweb website |
+| `docs` | Project documentation and visual references |
 
-## Author
-Developed by [Maxim](https://github.com/MaximDvinov)  
-License: MIT
+CrossSync uses Kotlin Multiplatform, Compose Multiplatform, Ktor, Koin and Room/SQLite.
+
+## Website
+
+The landing page is built with Kobweb. Export the GitHub Pages site with:
+
+```bash
+./scripts/landing-pages.sh build
+```
+
+The static output is written to `landing/.kobweb/site`.
+
+## Contributing
+
+Issues and contributions are welcome. Explore the code and current work in the [repository](https://github.com/MaximDvinov/CrossSync).
+
+Created by [Maxim Dvinov](https://github.com/MaximDvinov).

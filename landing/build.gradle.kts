@@ -17,6 +17,10 @@ kobweb {
             description.set("CrossSync synchronizes clipboard history and Android notifications between Android and Desktop over a local network without cloud services.")
             faviconPath.set("/assets/logo.svg")
             head.add {
+                link {
+                    attributes["rel"] = "stylesheet"
+                    attributes["href"] = "/CrossSync/assets/landing.css"
+                }
                 meta {
                     attributes["name"] = "robots"
                     attributes["content"] = "index, follow, max-image-preview:large"
@@ -54,11 +58,6 @@ kobweb {
                     attributes["rel"] = "alternate"
                     attributes["hreflang"] = "en"
                     attributes["href"] = "https://maximdvinov.github.io/CrossSync/"
-                }
-                link {
-                    attributes["rel"] = "alternate"
-                    attributes["hreflang"] = "ru"
-                    attributes["href"] = "https://maximdvinov.github.io/CrossSync/ru/"
                 }
                 link {
                     attributes["rel"] = "alternate"

@@ -8,7 +8,7 @@ KOBWEB_REUSE_SERVER=true
 if [[ "${CI:-}" == "true" ]]; then
   KOBWEB_REUSE_SERVER=false
 fi
-APP_VERSION="${APP_VERSION:-1.5.1}"
+APP_VERSION="${APP_VERSION:-2.0.0}"
 
 GRADLE_CMD=(./gradlew :landing:kobwebExport -PappVersion="$APP_VERSION" -PkobwebEnv=DEV -PkobwebRunLayout=FULLSTACK -PkobwebBuildTarget=RELEASE -PkobwebExportLayout=STATIC -PkobwebReuseServer="$KOBWEB_REUSE_SERVER")
 
@@ -41,11 +41,17 @@ publish_site() {
 
   if ! command -v gh >/dev/null 2>&1; then
     echo "GitHub CLI (gh) is required for publish command."
-    echo "Install gh or publish by pushing to main to trigger workflow."
+    echo "Install gh or push changes to dev or releases to trigger the workflow."
     exit 1
   fi
 
-  gh workflow run landing-pages.yml --ref main
+  local branch
+  branch="$(git branch --show-current)"
+  if [[ "$branch" != "dev" && "$branch" != "releases" ]]; then
+    echo "Publish from the dev or releases branch." >&2
+    exit 1
+  fi
+  gh workflow run landing-pages.yml --ref "$branch"
   echo "Publication workflow has been triggered."
 }
 
