@@ -38,6 +38,9 @@ private struct TestFailure: Error { let message: String }
     }
     @MainActor private static func runTests() async throws {
         _ = NSApplication.shared
+        try testBannerPlacement()
+        try testReplyOutcomeContract()
+        try testNotificationActionAvailability()
         let crypto = CryptoKitOperations()
         let key = Data(repeating: 0, count: 32).base64EncodedString()
         let tag = "530f8afbc74536b9a963b4f1c4cb738b"
@@ -68,30 +71,86 @@ private struct TestFailure: Error { let message: String }
 
         for (kind, text) in [("text", "plain"), ("html", "<b>formatted</b>"), ("rtf", "{\\rtf1\\ansi formatted}")] {
             let item = NativeClipboardContent(kind: kind, text: text, plainText: "formatted", paths: [], applicationId: nil)
-            try expect(desktop.writeClipboard(content: item) == nil, "Write \(kind)")
-            try expect(desktop.readClipboard()?.kind == kind, "Read \(kind)")
+            let result = desktop.writeClipboard(content: item)
+            try expect(result.error == nil && result.revision == desktop.clipboardRevision(), "Write \(kind) returns its pasteboard revision")
+            let read = desktop.readClipboard()
+            try expect(read?.kind == kind && read?.plainText == "formatted", "Read plain representation of \(kind)")
+            if kind == "html" {
+                try expect(board.string(forType: .html) == text && board.string(forType: .string) == "formatted", "HTML and plain text representations are retained")
+            }
+            if kind == "rtf" {
+                try expect(board.data(forType: .rtf) == Data(text.utf8) && board.string(forType: .string) == "formatted", "RTF and plain text representations are retained")
+            }
         }
+        let repeatedItem = NativeClipboardContent(kind: "text", text: "same manual copy", plainText: "same manual copy", paths: [], applicationId: nil)
+        let firstCopy = desktop.writeClipboard(content: repeatedItem)
+        let repeatedCopy = desktop.writeClipboard(content: repeatedItem)
+        try expect(
+            firstCopy.error == nil && repeatedCopy.error == nil &&
+                firstCopy.revision != repeatedCopy.revision && repeatedCopy.revision == desktop.clipboardRevision(),
+            "Identical manual copies have distinct pasteboard revisions",
+        )
+        let conditionalWrite = desktop.writeClipboardIfRevision(content: repeatedItem, expectedRevision: repeatedCopy.revision)
+        try expect(
+            conditionalWrite.error == nil && conditionalWrite.revision == desktop.clipboardRevision() &&
+                conditionalWrite.currentRevision == nil,
+            "Conditional clipboard write returns its committed revision",
+        )
+        let staleRevision = conditionalWrite.revision
+        let newerManualCopy = NativeClipboardContent(kind: "text", text: "newer manual copy", plainText: "newer manual copy", paths: [], applicationId: nil)
+        let newerManualWrite = desktop.writeClipboard(content: newerManualCopy)
+        let staleWrite = desktop.writeClipboardIfRevision(content: repeatedItem, expectedRevision: staleRevision)
+        try expect(
+            newerManualWrite.error == nil && staleWrite.error == nil && staleWrite.revision == -1 &&
+                staleWrite.currentRevision?.int32Value == newerManualWrite.revision &&
+                board.string(forType: .string) == "newer manual copy",
+            "Stale conditional write preserves a newer manual clipboard copy",
+        )
+        let missingBeforeWrite = NativeClipboardContent(kind: "files", text: "", plainText: "", paths: ["/path/that/does/not/exist"], applicationId: nil)
+        let beforeFailedPreparation = desktop.clipboardRevision()
+        let failedPreparation = desktop.writeClipboardIfRevision(content: missingBeforeWrite, expectedRevision: beforeFailedPreparation)
+        try expect(
+            failedPreparation.error != nil && desktop.clipboardRevision() == beforeFailedPreparation &&
+                board.string(forType: .string) == "newer manual copy",
+            "Failed clipboard preparation preserves the existing pasteboard",
+        )
         let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 2, pixelsHigh: 2, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
         let imageData = bitmap.representation(using: .png, properties: [:])!
         board.clearContents(); board.setData(imageData, forType: .png)
         let image = desktop.readClipboard()!
         try expect(image.kind == "image" && FileManager.default.fileExists(atPath: image.paths[0]), "Image is stored locally")
-        try expect(desktop.writeClipboard(content: image) == nil && desktop.readClipboard()?.kind == "image", "Image round trip")
+        let imageWrite = desktop.writeClipboard(content: image)
+        try expect(imageWrite.error == nil && imageWrite.revision == desktop.clipboardRevision() && desktop.readClipboard()?.kind == "image", "Image round trip returns its pasteboard revision")
         let file = directory.appendingPathComponent("file.txt")
         try Data("fixture".utf8).write(to: file)
         let item = NativeClipboardContent(kind: "files", text: "", plainText: "", paths: [file.path], applicationId: nil)
-        try expect(desktop.writeClipboard(content: item) == nil, "Write files")
+        let fileWrite = desktop.writeClipboard(content: item)
+        try expect(fileWrite.error == nil && fileWrite.revision == desktop.clipboardRevision(), "Write files returns its pasteboard revision")
         try expect(desktop.readClipboard()?.paths == [file.path], "Read file URLs")
         let missing = NativeClipboardContent(kind: "files", text: "", plainText: "", paths: [directory.appendingPathComponent("missing").path], applicationId: nil)
         let revision = desktop.clipboardRevision()
-        try expect(desktop.writeClipboard(content: missing) != nil && desktop.clipboardRevision() == revision, "Missing file preserves pasteboard")
+        let missingError = desktop.writeClipboard(content: missing)
+        try expect(missingError.error != nil && !(missingError.error ?? "").contains(directory.path), "Missing file reports a path-free reason")
+        let filesAfterMissing = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        try expect(desktop.clipboardRevision() == revision && filesAfterMissing?.map(\.path) == [file.path], "Missing file preserves pasteboard")
+        let corruptImagePath = directory.appendingPathComponent("corrupt.png")
+        try Data("not an image".utf8).write(to: corruptImagePath)
+        let corruptImage = NativeClipboardContent(kind: "image", text: "", plainText: "", paths: [corruptImagePath.path], applicationId: nil)
+        let corruptError = desktop.writeClipboard(content: corruptImage)
+        try expect(corruptError.error != nil && !(corruptError.error ?? "").contains(corruptImagePath.path), "Corrupt image reports a path-free reason")
+        let filesAfterCorruptImage = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        try expect(desktop.clipboardRevision() == revision && filesAfterCorruptImage?.map(\.path) == [file.path], "Corrupt image preserves pasteboard")
 
         // All data and preferences are isolated from the user's real application.
         let runtime = MacRuntime(desktop: desktop, crypto: crypto, system: notifications, dataDirectory: directory.path, settingsSuite: suite, listenPort: port)
         let clipboard = runtime.clipboardScreen()
         let otherWindow = runtime.clipboardScreen()
         let settings = runtime.settingsScreen()
+        settings.setDelivery(value: "BOTH")
         let notificationScreen = runtime.notificationsScreen()
+        let notificationSubscription = notificationScreen.watch { _ in }
+        defer { notificationSubscription.cancel() }
+        _ = desktop.writeClipboard(content: NativeClipboardContent(kind: "text", text: "runtime seed", plainText: "runtime seed", paths: [], applicationId: nil))
         settings.pair()
         try await eventually("Initial server selects a free port") { settings.qrCode != nil }
         let initialQR = try JSONSerialization.jsonObject(with: Data(settings.qrCode!.utf8)) as! [String: Any]
@@ -153,17 +212,20 @@ private struct TestFailure: Error { let message: String }
         otherSettings.close()
         settings.exclude(id: "fixture.application")
         try await eventually("Excluded app preference") { settings.current.excludedApplicationIds.contains("fixture.application") }
-        try expect(desktop.writeClipboard(content: NativeClipboardContent(kind: "text", text: "Ignored app fixture", plainText: "Ignored app fixture", paths: [], applicationId: nil)) == nil, "Excluded app clipboard write")
+        let excludedWrite = desktop.writeClipboard(content: NativeClipboardContent(kind: "text", text: "Ignored app fixture", plainText: "Ignored app fixture", paths: [], applicationId: nil))
+        try expect(excludedWrite.error == nil, "Excluded app clipboard write")
         try await Task.sleep(for: .milliseconds(1700))
         try expect(!otherWindow.current.copiedDataList.contains { NativePresentation.shared.text(item: $0) == "Ignored app fixture" }, "Excluded application is not captured")
         settings.include(id: "fixture.application")
         try await eventually("Included app preference") { !settings.current.excludedApplicationIds.contains("fixture.application") }
         for (kind, text) in [("text", "local history"), ("html", "<b>local history</b>"), ("rtf", "{\\rtf1\\ansi local history}")] {
             let content = NativeClipboardContent(kind: kind, text: text, plainText: "local history", paths: [], applicationId: nil)
-            try expect(desktop.writeClipboard(content: content) == nil, "Capture \(kind)")
+            let result = desktop.writeClipboard(content: content)
+            try expect(result.error == nil && result.revision == desktop.clipboardRevision(), "Capture \(kind) returns its pasteboard revision")
             try await eventually("Local history retains \(kind)") { otherWindow.current.copiedDataList.contains { NativePresentation.shared.kind(item: $0) == kind } }
         }
-        try expect(desktop.writeClipboard(content: image) == nil, "Capture image")
+        let imageCapture = desktop.writeClipboard(content: image)
+        try expect(imageCapture.error == nil && imageCapture.revision == desktop.clipboardRevision(), "Capture image returns its pasteboard revision")
         try await eventually("Local image history") { otherWindow.current.copiedDataList.contains { NativePresentation.shared.kind(item: $0) == "image" } }
         let imageEntry = otherWindow.current.copiedDataList.first { NativePresentation.shared.kind(item: $0) == "image" }!
         let copyError: String? = await withCheckedContinuation { continuation in otherWindow.doCopy(id: imageEntry.id) { continuation.resume(returning: $0) } }
@@ -212,7 +274,12 @@ private struct TestFailure: Error { let message: String }
         var notification: [String: Any] = ["notificationKey": "message-fixture", "packageName": "fixture.messenger", "appName": "Messenger", "title": "Fixture", "body": "Message", "postedAt": millis, "updatedAt": millis, "kind": "Message", "actions": [["index": 0, "title": "Reply", "supportsReply": true], ["index": 1, "title": "Archive", "supportsReply": false]]]
         notification["media"] = ["appIcon": imageData.base64EncodedString(), "avatar": imageData.base64EncodedString(), "image": imageData.base64EncodedString()]
         try await sendPayload(["type": "Notification", "notification": notification], token: access, secret: secret, crypto: crypto)
-        try await eventually("Notification history and banner") { notificationScreen.current.notifications.count == 1 && notifications.delivered.count == 1 }
+        try await eventually("Notification history receives the fixture") {
+            notificationScreen.current.notifications.contains { $0.notificationKey == "message-fixture" }
+        }
+        try await eventually("System banner receives the fixture") {
+            notifications.delivered.contains("message-fixture")
+        }
         try await sendPayload(["type": "Notification", "notification": notification], token: access, secret: secret, crypto: crypto)
         try await Task.sleep(for: .milliseconds(250))
         try expect(notifications.delivered.count == 1, "Repeated notification does not repeat banners")
@@ -223,16 +290,24 @@ private struct TestFailure: Error { let message: String }
         try expect(history["data"] != nil, "WebSocket history snapshot")
         let currentClipboard = try await receivePayload(socket, type: "CurrentClipboard", secret: secret, crypto: crypto)
         try expect((currentClipboard["data"] as? [String: Any])?["plainText"] as? String == "Android HTML", "Snapshot current formatted clipboard")
-        try expect(desktop.writeClipboard(content: NativeClipboardContent(kind: "text", text: "Mac outgoing fixture", plainText: "Mac outgoing fixture", paths: [], applicationId: nil)) == nil, "Write outgoing text")
+        let outgoingWrite = desktop.writeClipboard(content: NativeClipboardContent(kind: "text", text: "Mac outgoing fixture", plainText: "Mac outgoing fixture", paths: [], applicationId: nil))
+        try expect(outgoingWrite.error == nil && outgoingWrite.revision == desktop.clipboardRevision(), "Write outgoing text returns its pasteboard revision")
         let outgoing = try await receivePayload(socket, type: "CopiedData", secret: secret, crypto: crypto)
         try expect((outgoing["data"] as? [String: Any])?["text"] as? String == "Mac outgoing fixture", "Native clipboard sync reaches the phone")
         let value = notificationScreen.current.notifications[0]
-        notificationScreen.reply(notification: value, index: 0, text: "Native reply")
+        let replyAttempt = "native-reply-attempt"
+        notificationScreen.reply(notification: value, index: 0, text: "Native reply", attemptId: replyAttempt)
         let reply = try await receivePayload(socket, type: "NotificationAction", secret: secret, crypto: crypto)
         let request = reply["request"] as! [String: Any]
         let action = request["action"] as! [String: Any]
         try expect(action["text"] as? String == "Native reply" && action["index"] as? Int == 0, "Reply crosses the encrypted WebSocket")
         try await eventually("Reply completes") { notificationScreen.current.pendingActions.isEmpty }
+        try await eventually("Reply socket write succeeds") {
+            notificationScreen.current.replyOutcomes[notificationID(value)]?.status == .socketWriteSucceeded
+        }
+        let replyOutcome = notificationScreen.current.replyOutcomes[notificationID(value)]!
+        try expect(replyOutcome.attemptId == replyAttempt && replyOutcome.submittedText == "Native reply", "Reply result belongs to its exact attempt and draft")
+        try expect(replyDraftShouldClear(text: "Native reply", attemptId: replyAttempt, outcome: replyOutcome), "Matching successful socket write may clear the draft")
         let reconnected = try await connect(token: access, secret: secret, crypto: crypto)
         try await Task.sleep(for: .milliseconds(200))
         socket.cancel(with: .normalClosure, reason: nil)
@@ -243,8 +318,14 @@ private struct TestFailure: Error { let message: String }
         try await eventually("Disconnected phone") { !runtime.current.connected }
         try expect(runtime.current.serverError == nil, "A disconnected peer does not stop the server")
         try await eventually("Invoke completes") { notificationScreen.current.pendingActions.isEmpty }
-        notificationScreen.reply(notification: value, index: 0, text: "Offline")
-        try await eventually("Offline action error") { notificationScreen.current.actionError != nil }
+        let offlineAttempt = "offline-reply-attempt"
+        notificationScreen.reply(notification: value, index: 0, text: "Offline", attemptId: offlineAttempt)
+        try await eventually("Offline reply result") {
+            notificationScreen.current.replyOutcomes[notificationID(value)]?.attemptId == offlineAttempt &&
+                notificationScreen.current.replyOutcomes[notificationID(value)]?.status == .notSent
+        }
+        let offlineOutcome = notificationScreen.current.replyOutcomes[notificationID(value)]!
+        try expect(offlineOutcome.submittedText == "Offline" && !replyDraftShouldClear(text: "Offline", attemptId: offlineAttempt, outcome: offlineOutcome), "Offline reply remains a retryable draft")
         notification["notificationKey"] = "live-fixture"; notification["kind"] = "Progress"; notification["isOngoing"] = true
         try await sendPayload(["type": "Notification", "notification": notification], token: access, secret: secret, crypto: crypto)
         try await eventually("Live Update") { runtime.current.liveUpdate != nil }
@@ -275,6 +356,8 @@ private struct TestFailure: Error { let message: String }
         try expect(restoredSettings.current.quickAccessHistorySize == 50 && restoredSettings.current.clipboardAutoClearTimeoutDays == 15, "Settings persisted")
         try await eventually("Paired device restored") { restoredSettings.current.devices.count == 1 }
         let restoredNotifications = restarted.notificationsScreen()
+        let restoredNotificationSubscription = restoredNotifications.watch { _ in }
+        defer { restoredNotificationSubscription.cancel() }
         try await eventually("Notification history restored") { restoredNotifications.current.notifications.count == 2 }
         try expect(notifications.delivered.count == 1, "Restart does not redeliver history")
         try expect(restoredNotifications.current.notifications.first { $0.notificationKey == "message-fixture" }?.media?.image == imageData.base64EncodedString(), "Notification image is restored")
@@ -297,6 +380,82 @@ private struct TestFailure: Error { let message: String }
         await withCheckedContinuation { continuation in restarted.close { continuation.resume() } }
         print("PASS: CryptoKit, all local clipboard types, categories/exclusions, subscriptions, pairing/sync/refresh, WebSocket/reconnect/replies, notifications/live update/history, persistence, multiple windows, port conflict")
         passed = true
+    }
+
+    @MainActor private static func testBannerPlacement() throws {
+        try expect(
+            NativeWindowPlacement.accessibleFrame(
+                for: NSRect(x: 2100, y: 1100, width: 620, height: 800),
+                on: [NSRect(x: 0, y: 0, width: 1920, height: 1080)],
+            ) == NSRect(x: 1300, y: 280, width: 620, height: 800),
+            "Window moved from a removed display is fully inside the remaining display",
+        )
+        try expect(
+            NativeWindowPlacement.accessibleFrame(
+                for: NSRect(x: 10, y: 10, width: 620, height: 800),
+                on: [],
+            ) == nil,
+            "Window placement waits until a display is available",
+        )
+        try expect(
+            BannerPlacement.frame(
+                below: NSRect(x: -1308, y: 880, width: 16, height: 22),
+                size: NSSize(width: 380, height: 300),
+                visibleFrame: NSRect(x: -1440, y: 0, width: 1440, height: 870),
+            ) == NSRect(x: -1432, y: 562, width: 380, height: 300),
+            "Banner clamps to a negative-origin display and stays below its anchor",
+        )
+        try expect(
+            BannerPlacement.frame(
+                below: NSRect(x: 2692, y: 880, width: 16, height: 22),
+                size: NSSize(width: 380, height: 300),
+                visibleFrame: NSRect(x: 1440, y: 0, width: 1280, height: 870),
+            ) == NSRect(x: 2332, y: 562, width: 380, height: 300),
+            "Banner clamps to the right edge of the anchor display",
+        )
+        try expect(
+            BannerPlacement.frame(
+                below: NSRect(x: 900.5, y: -8.5, width: 16, height: 22),
+                size: NSSize(width: 380, height: 240),
+                visibleFrame: NSRect(x: 0, y: -900, width: 1440, height: 850),
+            ) == NSRect(x: 718.5, y: -298, width: 380, height: 240),
+            "Banner uses AppKit logical points on a display with a negative origin",
+        )
+        try expect(
+            BannerPlacement.frame(
+                below: NSRect(x: 700, y: 880, width: 16, height: 22),
+                size: NSSize(width: 1425, height: 300),
+                visibleFrame: NSRect(x: 0, y: 0, width: 1440, height: 870),
+            ) == nil,
+            "Oversized banner is suppressed instead of escaping the visible frame",
+        )
+    }
+
+    @MainActor private static func testReplyOutcomeContract() throws {
+        let successful = NotificationReplyOutcome(
+            attemptId: "attempt-1",
+            submittedText: "hello",
+            status: .socketWriteSucceeded,
+            message: "Sent to connected device",
+        )
+        let unknown = NotificationReplyOutcome(
+            attemptId: "attempt-1",
+            submittedText: "hello",
+            status: .unknown,
+            message: "Check the phone before deciding whether to resend",
+        )
+        try expect(replyDraftShouldClear(text: " hello ", attemptId: "attempt-1", outcome: successful), "Successful matching attempt clears trimmed draft")
+        try expect(!replyDraftShouldClear(text: "hello", attemptId: "attempt-old", outcome: successful), "Stale attempt cannot clear a newer draft")
+        try expect(!replyDraftShouldClear(text: "changed", attemptId: "attempt-1", outcome: successful), "Different draft cannot be cleared by old success")
+        try expect(!replyDraftShouldClear(text: "hello", attemptId: "attempt-1", outcome: unknown), "Unknown delivery never clears draft")
+    }
+
+    @MainActor private static func testNotificationActionAvailability() throws {
+        try expect(!notificationActionIsDisabled(pending: false, deviceConnected: false, supportsReply: true), "Reply editor can open while device is offline")
+        try expect(notificationActionIsDisabled(pending: false, deviceConnected: false, supportsReply: false), "Invoke stays disabled while device is offline")
+        try expect(notificationActionIsDisabled(pending: true, deviceConnected: true, supportsReply: true), "Pending reply action is disabled")
+        try expect(notificationActionIsDisabled(pending: true, deviceConnected: true, supportsReply: false), "Pending invoke action is disabled")
+        try expect(!notificationActionIsDisabled(pending: false, deviceConnected: true, supportsReply: false), "Invoke is available with a connection")
     }
 
     @MainActor private static func sendPayload(_ payload: [String: Any], token: String, secret: String, crypto: CryptoKitOperations) async throws {

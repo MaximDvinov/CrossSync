@@ -5,6 +5,7 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.crypto.Mac
 
 class AesGcmCryptoEngine : CryptoEngine {
     override fun generateKey(): String {
@@ -39,6 +40,12 @@ class AesGcmCryptoEngine : CryptoEngine {
         String(decrypted, Charsets.UTF_8)
     }
 
+    override fun hmac(message: String, secretKey: String): String {
+        val mac = Mac.getInstance(HMAC_SHA256)
+        mac.init(SecretKeySpec(Base64.decode(secretKey, Base64.DEFAULT), HMAC_SHA256))
+        return Base64.encodeToString(mac.doFinal(message.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    }
+
     private fun decodeKey(secretKey: String): SecretKeySpec {
         val keyBytes = Base64.decode(secretKey, Base64.DEFAULT)
         require(keyBytes.size == KEY_SIZE_BYTES) { "Invalid AES key length: ${keyBytes.size}" }
@@ -51,6 +58,7 @@ class AesGcmCryptoEngine : CryptoEngine {
         private const val KEY_SIZE_BYTES = 32
         private const val IV_SIZE_BYTES = 12
         private const val GCM_TAG_SIZE_BITS = 128
+        private const val HMAC_SHA256 = "HmacSHA256"
         private val secureRandom = SecureRandom()
     }
 }

@@ -2,7 +2,6 @@ package windows
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -64,43 +63,20 @@ fun ApplicationScope.GeneralWindow(
                     when (currentScreen) {
                         GeneralWindowState.GENERAL -> when (selectedHomeTab) {
                             HomeTab.CLIPBOARD -> ClipboardScreen(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(
-                                        0.1.dp,
-                                        color = AppTheme.colors.outline.copy(alpha = 0.2f),
-                                        androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                    )
-                                    .background(AppTheme.colors.background),
+                                modifier = Modifier.crossSyncWindowSurface(),
                                 onClose = closeWindow,
                                 onOpenFullApp = { currentScreen = GeneralWindowState.SETTING },
                                 onOpenNotifications = { selectedHomeTab = HomeTab.NOTIFICATIONS },
                             )
 
                             HomeTab.NOTIFICATIONS -> NotificationScreen(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clip(RoundedCornerShape(20.dp))
-                                    .border(
-                                        0.1.dp,
-                                        color = AppTheme.colors.outline.copy(alpha = 0.2f),
-                                        androidx.compose.foundation.shape.RoundedCornerShape(20.dp),
-                                    )
-                                    .background(AppTheme.colors.background),
+                                modifier = Modifier.crossSyncWindowSurface(),
                                 onBack = { selectedHomeTab = HomeTab.CLIPBOARD },
                             )
                         }
 
                         GeneralWindowState.SETTING -> SettingScreen(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(20.dp))
-                                .border(
-                                    0.1.dp,
-                                    color = AppTheme.colors.outline.copy(alpha = 0.2f),
-                                    androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
-                                )
-                                .background(AppTheme.colors.background),
+                            modifier = Modifier.crossSyncWindowSurface(),
                             onBack = {
                                 if (openedFromGeneral) {
                                     currentScreen = GeneralWindowState.GENERAL
@@ -117,4 +93,14 @@ fun ApplicationScope.GeneralWindow(
             }
         }
     }
+}
+
+
+@Composable
+private fun Modifier.crossSyncWindowSurface(): Modifier {
+    val shape = AppTheme.shapes.round16
+    return fillMaxSize()
+        .clip(shape)
+        .background(AppTheme.colors.background)
+        .border(1.dp, AppTheme.colors.outline.copy(alpha = 0.22f), shape)
 }

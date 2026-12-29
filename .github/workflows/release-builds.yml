@@ -2,162 +2,109 @@ name: Release
 
 on:
   push:
-    tags:
-      - "v*"
-  workflow_dispatch:
-    inputs:
-      version:
-        description: "Release version (for example 1.2.3)"
-        required: true
-        default: "1.5.1"
+    tags: ["v2.0.0"]
 
 permissions:
-  contents: write
-
-concurrency:
-  group: "release-${{ github.ref }}"
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  prepare:
-    runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      version_code: ${{ steps.version.outputs.version_code }}
-      tag: ${{ steps.version.outputs.tag }}
+  build-jvm-macos:
+    runs-on: macos-26
     steps:
-      - name: Resolve release version
-        id: version
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-          INPUT_VERSION: ${{ inputs.version }}
-        shell: bash
-        run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            version="${TAG_NAME#v}"
-            tag="$TAG_NAME"
-          else
-            version="${INPUT_VERSION#v}"
-            tag="v$version"
-          fi
-
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "Version must be SemVer, got: $version" >&2
-            exit 1
-          fi
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "version_code=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-
-  build-macos:
-    runs-on: macos-latest
-    needs: prepare
-    env:
-      APP_VERSION: ${{ needs.prepare.outputs.version }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build macOS release package
-        run: ./gradlew :desktopApp:packageReleaseDistributionForCurrentOS -PappVersion="$APP_VERSION"
-
-      - name: Name macOS package with version
-        shell: bash
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Build JVM macOS DMG
         run: |
-          dmg_dir="desktopApp/build/compose/binaries/main-release/dmg"
-          dmg_file="$(find "$dmg_dir" -maxdepth 1 -type f -name '*.dmg' -print -quit)"
-          test -n "$dmg_file"
-          mv "$dmg_file" "$dmg_dir/CrossSync-macOS-$APP_VERSION.dmg"
-
-      - name: Upload macOS package
-        uses: actions/upload-artifact@v4
+          test "$(uname -m)" = arm64
+          ./gradlew :desktopApp:packageReleaseDistributionForCurrentOS -PappVersion=2.0.0
+          mkdir -p release-assets
+          cp desktopApp/build/compose/binaries/main-release/dmg/*.dmg release-assets/CrossSync-JVM-macOS-2.0.0-arm64.dmg
+      - uses: actions/upload-artifact@v4
         with:
-          name: CrossSync-macOS-${{ needs.prepare.outputs.version }}
-          path: desktopApp/build/compose/binaries/main-release/dmg/CrossSync-macOS-${{ needs.prepare.outputs.version }}.dmg
+          name: macos-jvm
+          path: release-assets/*.dmg
           if-no-files-found: error
 
-  build-android-apk:
-    runs-on: ubuntu-latest
-    needs: prepare
-    env:
-      APP_VERSION: ${{ needs.prepare.outputs.version }}
-      APP_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+  build-native-macos:
+    runs-on: macos-26
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Java
-        uses: actions/setup-java@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
-
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Build Android release APK
-        run: ./gradlew :androidApp:assembleRelease -PappVersion="$APP_VERSION" -PappVersionCode="$APP_VERSION_CODE"
-
-      - name: Name Android package with version
-        shell: bash
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Build native macOS DMG
         run: |
-          apk_dir="androidApp/build/outputs/apk/release"
-          apk_file="$(find "$apk_dir" -maxdepth 1 -type f -name '*.apk' -print -quit)"
-          test -n "$apk_file"
-          mv "$apk_file" "$apk_dir/CrossSync-Android-$APP_VERSION.apk"
-
-      - name: Upload Android package
-        uses: actions/upload-artifact@v4
+          test "$(uname -m)" = arm64
+          bash macosApp/scripts/package.sh
+          mkdir -p release-assets
+          cp macosApp/build/CrossSync-Native-macOS.dmg release-assets/CrossSync-Native-macOS-2.0.0-arm64.dmg
+      - uses: actions/upload-artifact@v4
         with:
-          name: CrossSync-Android-${{ needs.prepare.outputs.version }}
-          path: androidApp/build/outputs/apk/release/CrossSync-Android-${{ needs.prepare.outputs.version }}.apk
+          name: macos-native
+          path: release-assets/*.dmg
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+      - name: Build signed Android APK
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_BASE64:?Missing Android keystore}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing Android keystore password}"
+          : "${ANDROID_KEY_ALIAS:?Missing Android key alias}"
+          : "${ANDROID_KEY_PASSWORD:?Missing Android key password}"
+          export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/crosssync-release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE_FILE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE_FILE"
+          ./gradlew :androidApp:assembleRelease -PappVersion=2.0.0 -PappVersionCode=20000
+          mkdir -p release-assets
+          cp androidApp/build/outputs/apk/release/androidApp-release.apk release-assets/CrossSync-Android-2.0.0.apk
+          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" verify release-assets/CrossSync-Android-2.0.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: release-assets/*.apk
           if-no-files-found: error
 
   publish-release:
     runs-on: ubuntu-latest
-    needs:
-      - prepare
-      - build-macos
-      - build-android-apk
+    needs: [build-jvm-macos, build-native-macos, build-android]
+    permissions:
+      contents: write
     steps:
-      - name: Download macOS package
-        uses: actions/download-artifact@v4
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          name: CrossSync-macOS-${{ needs.prepare.outputs.version }}
-          path: release-assets/macos
-
-      - name: Download Android package
-        uses: actions/download-artifact@v4
+          pattern: '*'
+          path: release-assets
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
-          name: CrossSync-Android-${{ needs.prepare.outputs.version }}
-          path: release-assets/android
-
-      - name: Create GitHub release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ needs.prepare.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          name: CrossSync v${{ needs.prepare.outputs.version }}
-          generate_release_notes: true
+          name: CrossSync 2.0.0
+          body_path: CHANGELOG.md
+          fail_on_unmatched_files: true
           files: |
-            release-assets/macos/CrossSync-macOS-${{ needs.prepare.outputs.version }}.dmg
-            release-assets/android/CrossSync-Android-${{ needs.prepare.outputs.version }}.apk
-          body: |
-            CrossSync v${{ needs.prepare.outputs.version }}
-
-            Downloads:
-            - macOS: CrossSync-macOS-${{ needs.prepare.outputs.version }}.dmg
-            - Android: CrossSync-Android-${{ needs.prepare.outputs.version }}.apk
-
-            Website:
-            https://maximdvinov.github.io/CrossSync/
+            release-assets/CrossSync-JVM-macOS-2.0.0-arm64.dmg
+            release-assets/CrossSync-Native-macOS-2.0.0-arm64.dmg
+            release-assets/CrossSync-Android-2.0.0.apk

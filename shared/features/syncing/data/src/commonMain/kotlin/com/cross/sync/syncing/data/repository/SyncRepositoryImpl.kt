@@ -32,6 +32,13 @@ open class SyncRepositoryImpl(
         return client.sendCopiedData(data)
     }
 
+    override suspend fun sendPrivateCopiedData(data: CopiedData, eventId: String): Result<Boolean> =
+        client.sendCopiedDataAwaitingAcknowledgement(data, eventId, transient = true)
+
+    override suspend fun sendCopiedDataAwaitingAcknowledgement(data: CopiedData, eventId: String): Result<Boolean> {
+        return client.sendCopiedDataAwaitingAcknowledgement(data, eventId)
+    }
+
     override suspend fun sendNotification(notification: SyncedNotification): Result<Unit> {
         return client.sendNotification(notification)
     }

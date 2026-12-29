@@ -7,6 +7,7 @@ import com.cross.sync.clipboard.domain.usecase.DeleteCategoryUseCase
 import com.cross.sync.clipboard.domain.usecase.GetApplicationsUseCase
 import com.cross.sync.clipboard.domain.usecase.ObserveCategoryUseCase
 import com.cross.sync.clipboard.domain.usecase.RenameCategoryUseCase
+import com.cross.sync.setting.domain.ApplicationNotificationRule
 import com.cross.sync.setting.domain.DesktopAutoStartManager
 import com.cross.sync.setting.domain.SettingPreferencesStore
 import com.cross.sync.syncing.domain.entity.PairingState
@@ -16,6 +17,7 @@ import com.cross.sync.syncing.domain.usecases.ObserveDevicesUseCase
 import com.cross.sync.theme.AppThemeMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -37,6 +39,9 @@ class DesktopSettingViewModel(
 
         _state.update {
             it.copy(
+                clipboardImagesEnabled = generalSettings.clipboardImagesEnabled,
+                automaticSyncPaused = generalSettings.automaticSyncPaused,
+                notificationRules = settingPreferencesStore.getNotificationRuleIds().associateWith(settingPreferencesStore::getNotificationRule),
                 launchAtSystemStartup = launchAtSystemStartup,
                 localization = generalSettings.localization,
                 themeMode = AppThemeMode.fromStoredValue(generalSettings.themeMode),
@@ -51,6 +56,9 @@ class DesktopSettingViewModel(
         viewModelScope.launch {
             settingPreferencesStore.observeGeneralSettings().collect { preferences ->
                 _state.update { it.copy(
+                    clipboardImagesEnabled = preferences.clipboardImagesEnabled,
+                    automaticSyncPaused = preferences.automaticSyncPaused,
+                    notificationRules = settingPreferencesStore.getNotificationRuleIds().associateWith(settingPreferencesStore::getNotificationRule),
                     launchAtSystemStartup = preferences.launchAtSystemStartup,
                     localization = preferences.localization,
                     themeMode = AppThemeMode.fromStoredValue(preferences.themeMode),
@@ -85,6 +93,23 @@ class DesktopSettingViewModel(
         }
     }
 
+    fun setClipboardImagesEnabled(enabled: Boolean) = settingPreferencesStore.setClipboardImagesEnabled(enabled)
+    fun setSyncPaused(paused: Boolean) = settingPreferencesStore.setAutomaticSyncPaused(paused)
+    fun setNotificationRule(packageName: String, value: String) {
+        settingPreferencesStore.setNotificationRule(packageName, ApplicationNotificationRule.fromStoredValue(value))
+        _state.update { it.copy(notificationRules = settingPreferencesStore.getNotificationRuleIds().associateWith(settingPreferencesStore::getNotificationRule)) }
+    }
+
+    fun isCategorySynced(id: Long): Boolean =
+        settingPreferencesStore.getSyncedCategoryIds()?.contains(id) ?: true
+
+    fun setCategorySynced(id: Long, enabled: Boolean) {
+        val selected = settingPreferencesStore.getSyncedCategoryIds()
+            ?: _state.value.categories.map { it.id }.toSet()
+        settingPreferencesStore.setSyncedCategoryIds(if (enabled) selected + id else selected - id)
+        _state.update { it.copy() }
+    }
+
     fun addCategory(name: String) {
         viewModelScope.launch {
             addCategoryUseCase.invoke(category = Category(0, name))
@@ -107,11 +132,16 @@ class DesktopSettingViewModel(
 
     fun pairingDevice() {
         pairingJob?.cancel()
+        _state.update { it.copy(pairingState = PairingState.Idle()) }
         pairingJob = viewModelScope.launch {
+            val pairedDevices = observeDevicesUseCase().first().associateBy { it.id }
             addDeviceUseCase().collect { state ->
-                _state.update {
-                    it.copy(pairingState = state)
-                }
+                // Sync reconnects also publish Connected. Only fresh pairing credentials complete this sheet.
+                if (state is PairingState.Connected &&
+                    pairedDevices[state.deviceData.id]?.secretKey == state.deviceData.secretKey
+                ) return@collect
+
+                _state.update { it.copy(pairingState = state) }
             }
         }
     }

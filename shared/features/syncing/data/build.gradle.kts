@@ -28,6 +28,7 @@ kotlin {
         }
 
         androidMain.dependencies {
+            implementation(projects.shared.features.setting.domain)
             implementation(libs.kotlinx.coroutines.android)
             implementation(libs.androidx.core)
             implementation(libs.androidx.lifecycle.service)

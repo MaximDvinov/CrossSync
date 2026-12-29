@@ -32,6 +32,7 @@ kotlin {
 
             implementation(libs.androidx.lifecycle.viewmodel)
             implementation(libs.androidx.lifecycle.runtime)
+            implementation(libs.androidx.navigationevent.compose)
 
             implementation(projects.shared.features.clipboard.di)
             implementation(projects.shared.features.clipboard.presentation)

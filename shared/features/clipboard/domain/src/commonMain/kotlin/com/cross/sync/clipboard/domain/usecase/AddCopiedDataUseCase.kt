@@ -10,8 +10,8 @@ class AddCopiedDataUseCase(
     private val systemClipboardRepository: SystemClipboardRepository,
     private val localClipboardRepository: LocalClipboardRepository,
 ) {
-    suspend operator fun invoke(id: Long) {
+    suspend operator fun invoke(id: Long): Long? {
         val data = localClipboardRepository.getCopiedDataById(id)
-        data?.let { systemClipboardRepository.setData(it) }
+        return data?.let { systemClipboardRepository.setDataWithRevision(it) }
     }
 }

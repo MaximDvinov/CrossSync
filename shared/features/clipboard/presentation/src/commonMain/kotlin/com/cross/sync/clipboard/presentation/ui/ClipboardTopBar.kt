@@ -59,14 +59,14 @@ fun TopBar(
             Icon(
                 imageVector = AppTheme.icons.CrossSync,
                 contentDescription = null,
-                tint = AppTheme.colors.primary,
+                tint = AppTheme.colors.onSurface,
                 modifier = Modifier.size(logoSize)
             )
 
             BasicText(
                 text = "CrossSync",
                 style = AppTheme.typography.semiBold20.copy(
-                    color = AppTheme.colors.primary,
+                    color = AppTheme.colors.onSurface,
                     textAlign = TextAlign.Start,
                 )
             )

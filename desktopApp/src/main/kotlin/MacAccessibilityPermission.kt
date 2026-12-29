@@ -27,8 +27,8 @@ object MacAccessibilityPermission {
             openAccessibilitySettings()
             JOptionPane.showMessageDialog(
                 null,
-                "Разрешите CrossSync в разделе «Универсальный доступ», чтобы работали глобальные сочетания.",
-                "Глобальные сочетания",
+                "Allow CrossSync in Accessibility settings to use global shortcuts.",
+                "Global Shortcuts",
                 JOptionPane.INFORMATION_MESSAGE,
             )
         }

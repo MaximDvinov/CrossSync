@@ -3,6 +3,7 @@ package com.cross.sync.syncing.di
 import com.cross.sync.syncing.data.repository.DeviceRepositoryImpl
 import com.cross.sync.syncing.domain.repository.DeviceRepository
 import com.cross.sync.syncing.domain.usecases.ConnectToServerUseCase
+import com.cross.sync.syncing.domain.usecases.ObserveConnectedDeviceIdsUseCase
 import com.cross.sync.syncing.domain.usecases.PairToServerUseCase
 import com.cross.sync.syncing.domain.usecases.SendCopiedDataUseCase
 import com.cross.sync.syncing.network.ClipboardClient
@@ -23,6 +24,7 @@ val syncingModule = module {
     includes(platformSyncingModule)
 
     singleOf(::ConnectToServerUseCase)
+    singleOf(::ObserveConnectedDeviceIdsUseCase)
     singleOf(::PairToServerUseCase)
     singleOf(::SendCopiedDataUseCase)
 

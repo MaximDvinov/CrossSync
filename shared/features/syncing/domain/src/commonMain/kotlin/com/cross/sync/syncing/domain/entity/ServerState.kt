@@ -4,10 +4,11 @@ import com.cross.sync.clipboard.domain.entity.CopiedData
 import com.cross.sync.notifications.domain.entity.NotificationRemoval
 import com.cross.sync.notifications.domain.entity.NotificationSnapshot
 import com.cross.sync.notifications.domain.entity.SyncedNotification
+import kotlinx.coroutines.CompletableDeferred
 
 sealed interface ServerState {
     class Starting : ServerState
-    class Started : ServerState
+    data class Started(val port: Int) : ServerState
     class Stopped : ServerState
     data class Error(
         val message: String, val throwable: Throwable
@@ -20,7 +21,11 @@ sealed interface ServerEvent {
     ) : ServerEvent
 
     data class ReceivedCopiedData(
-        val copiedData: CopiedData
+        val copiedData: CopiedData,
+        val eventId: String? = null,
+        val sourceDeviceId: String? = null,
+        val deliveryReceipt: CompletableDeferred<Boolean>? = null,
+        val saveHistory: Boolean = true,
     ) : ServerEvent
 
     data class ReceivedNotification(

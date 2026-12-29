@@ -10,7 +10,7 @@ internal fun Context.hasLocalNetworkAccess(): Boolean {
 }
 
 internal class LocalNetworkPermissionRequiredException : SecurityException(
-    "Разрешите доступ к локальной сети, чтобы синхронизироваться с Mac"
+    "Allow local network access to sync with your Mac"
 )
 
 private const val ACCESS_LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"

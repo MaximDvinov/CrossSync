@@ -2,12 +2,16 @@
 
 import androidx.compose.ui.util.fastJoinToString
 import com.cross.sync.clipboard.data.ClipboardManager
+import com.cross.sync.clipboard.domain.entity.ClipboardObservation
+import com.cross.sync.clipboard.domain.entity.ClipboardWriteOutcome
 import com.cross.sync.clipboard.domain.entity.CopiedData
 import com.cross.sync.setting.domain.SettingPreferencesStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -16,6 +20,7 @@ import utils.MacOsClipboardRevision
 import java.awt.Image
 import java.awt.Toolkit
 import java.awt.datatransfer.Clipboard
+import java.awt.datatransfer.ClipboardOwner
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
 import java.awt.datatransfer.Transferable
@@ -74,21 +79,26 @@ class DesktopClipboardManager(
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
     private val pollingStarted = AtomicBoolean(false)
     private val snapshotReader = ClipboardSnapshotReader(MacOsClipboardRevision::current)
+    private val revisionTracker = DesktopClipboardRevisionTracker()
+    private val changes = MutableSharedFlow<ClipboardObservation>(replay = 1, extraBufferCapacity = 8)
     val flow: MutableStateFlow<CopiedData?> = MutableStateFlow(null)
 
     override fun init(): StateFlow<CopiedData?> {
         if (!pollingStarted.compareAndSet(false, true)) return flow
         coroutineScope.launch {
-            var lastData: CopiedData? = getData()
+            val initialSnapshot = snapshotReader.readWithRevision { readClipboard() }
+            var lastData = initialSnapshot.data
             flow.update { lastData }
+            revisionTracker.initialObservation(lastData, initialSnapshot.revision)?.let { changes.emit(it) }
             var interval = 1000L
             while (true) {
                 delay(interval)
-                val currentData = try {
-                    getData()
+                val currentSnapshot = try {
+                    snapshotReader.readWithRevision { readClipboard() }
                 } catch (e: Exception) {
-                    null
+                    ClipboardSnapshot(null, null)
                 }
+                val currentData = currentSnapshot.data
                 val isExcludedApplication = currentData?.applicationId
                     ?.let(settingPreferencesStore::isApplicationExcluded)
                     ?: false
@@ -97,10 +107,12 @@ class DesktopClipboardManager(
                     continue
                 }
 
-                if (currentData != null && currentData != lastData) {
-                    println("Clipboard:${currentData.applicationId} ${currentData.log()}")
+                val observation = revisionTracker.observe(currentData, currentSnapshot.revision)
+                if (currentData != null && observation != null) {
+                    if (currentData != lastData) println("Clipboard:${currentData.applicationId} ${currentData.log()}")
                     lastData = currentData
                     flow.value = currentData
+                    observation?.let { changes.emit(it) }
                     interval = 500L
                 } else {
                     interval = minOf(5000L, interval + 200L)
@@ -115,11 +127,68 @@ class DesktopClipboardManager(
         return flow
     }
 
+    override fun observeChanges(): Flow<ClipboardObservation> = changes
+
+    override suspend fun setTransientData(data: CopiedData) {
+        val text = when (data) {
+            is CopiedData.Text -> data.text
+            is CopiedData.FormattedText -> data.plainText
+            else -> error("Only text can be written privately")
+        }
+        val revision = MacOsClipboardRevision.writePrivate(text) ?: error("Private clipboard is unavailable")
+        revisionTracker.recordWrite(data, revision, null, null, shouldSync = false, isRemote = true)
+    }
+
     override suspend fun setData(data: CopiedData) {
+        setDataInternal(data, sourceDeviceId = null, eventId = null, shouldSync = true, isRemote = false)
+    }
+
+    override suspend fun clipboardRevision(): Long? = MacOsClipboardRevision.current()
+
+    override suspend fun setDataWithRevision(data: CopiedData): Long? =
+        setDataInternal(data, sourceDeviceId = null, eventId = null, shouldSync = true, isRemote = false)
+
+    override suspend fun setDataIfRevision(data: CopiedData, expectedRevision: Long): ClipboardWriteOutcome {
+        return try {
+            val revision = setDataInternal(
+                data = data,
+                sourceDeviceId = null,
+                eventId = null,
+                shouldSync = false,
+                isRemote = false,
+                expectedRevision = expectedRevision,
+            )
+            revision?.let { ClipboardWriteOutcome.Written(it) }
+                ?: MacOsClipboardRevision.current()?.let(ClipboardWriteOutcome::RevisionChanged)
+                ?: ClipboardWriteOutcome.Failed("The clipboard write could not be confirmed.")
+        } catch (changed: ClipboardRevisionChangedException) {
+            ClipboardWriteOutcome.RevisionChanged(changed.currentRevision)
+        } catch (error: Exception) {
+            ClipboardWriteOutcome.Failed(error.message ?: "The clipboard write failed.")
+        }
+    }
+
+    override suspend fun setData(data: CopiedData, shouldSync: Boolean) {
+        setDataInternal(data, sourceDeviceId = null, eventId = null, shouldSync = shouldSync, isRemote = false)
+    }
+
+    override suspend fun setData(data: CopiedData, sourceDeviceId: String?, eventId: String?) {
+        setDataInternal(data, sourceDeviceId, eventId, shouldSync = false, isRemote = true)
+    }
+
+    private suspend fun setDataInternal(
+        data: CopiedData,
+        sourceDeviceId: String?,
+        eventId: String?,
+        shouldSync: Boolean,
+        isRemote: Boolean,
+        expectedRevision: Long? = null,
+    ): Long? {
+        var writeOwnership: ClipboardWriteOwnership? = null
         when (data) {
             is CopiedData.Text -> {
                 val transferable: Transferable = StringSelection(data.text)
-                clipboard.setContents(transferable) { _, _ -> }
+                writeOwnership = writeContents(transferable, expectedRevision)
             }
 
             is CopiedData.FormattedText -> {
@@ -184,7 +253,7 @@ class DesktopClipboardManager(
                         }
                     }
                 }
-                clipboard.setContents(transferable) { _, _ -> }
+                writeOwnership = writeContents(transferable, expectedRevision)
             }
 
             is CopiedData.Image -> {
@@ -192,18 +261,57 @@ class DesktopClipboardManager(
                 println("Image loaded from file: $image")
                 if (image != null) {
                     val transferable: Transferable = ImageSelection(image)
-                    clipboard.setContents(transferable) { _, _ -> }
+                    writeOwnership = writeContents(transferable, expectedRevision)
                 }
             }
 
             is CopiedData.File -> {
                 val files = data.filePaths.map { File(it) }
                 val transferable: Transferable = FileSelection(files)
-                clipboard.setContents(transferable) { _, _ -> }
+                writeOwnership = writeContents(transferable, expectedRevision)
             }
         }
 
+        val revision = writeOwnership?.let(::confirmedRevision)
+        if (expectedRevision != null && revision == null) {
+            val currentRevision = MacOsClipboardRevision.current()
+            if (currentRevision != null && currentRevision != expectedRevision) {
+                throw ClipboardRevisionChangedException(currentRevision)
+            }
+            throw IllegalStateException("The clipboard write could not be confirmed.")
+        }
+        val observation = when {
+            revision != null -> revisionTracker.recordWrite(
+                data = data,
+                revision = revision,
+                sourceDeviceId = sourceDeviceId,
+                eventId = eventId,
+                shouldSync = shouldSync,
+                isRemote = isRemote,
+            )
+
+            writeOwnership != null && MacOsClipboardRevision.current() == null -> revisionTracker.recordWrite(
+                data = data,
+                revision = null,
+                sourceDeviceId = sourceDeviceId,
+                eventId = eventId,
+                shouldSync = shouldSync,
+                isRemote = false,
+            )
+
+            writeOwnership != null -> {
+                val latest = snapshotReader.readWithRevision { readClipboard() }
+                val localObservation = revisionTracker.observe(latest.data, latest.revision)
+                if (latest.data != null) flow.update { latest.data }
+                localObservation
+            }
+
+            else -> null
+        }
+
+        if (observation != null) changes.emit(observation)
         flow.update { data }
+        return revision
     }
 
     @OptIn(ExperimentalTime::class)
@@ -211,7 +319,42 @@ class DesktopClipboardManager(
         return snapshotReader.read { readClipboard() }
     }
 
+    private fun writeContents(contents: Transferable, expectedRevision: Long? = null): ClipboardWriteOwnership {
+        if (expectedRevision != null) {
+            val currentRevision = MacOsClipboardRevision.current()
+                ?: throw IllegalStateException("Clipboard revision is unavailable.")
+            if (currentRevision != expectedRevision) {
+                throw ClipboardRevisionChangedException(currentRevision)
+            }
+        }
+        val ownership = ClipboardWriteOwnership(contents)
+        clipboard.setContents(contents, ownership)
+        return ownership
+    }
+
+    private class ClipboardRevisionChangedException(val currentRevision: Long) : Exception()
+
+    private fun confirmedRevision(ownership: ClipboardWriteOwnership): Long? {
+        val beforeConfirmation = MacOsClipboardRevision.current() ?: return null
+        val stillOwned = clipboard.getContents(null) === ownership.contents && !ownership.lostOwnership
+        val afterConfirmation = MacOsClipboardRevision.current()
+        return beforeConfirmation.takeIf {
+            stillOwned && it == afterConfirmation && !ownership.lostOwnership
+        }
+    }
+
+    private class ClipboardWriteOwnership(val contents: Transferable) : ClipboardOwner {
+        @Volatile
+        var lostOwnership = false
+            private set
+
+        override fun lostOwnership(clipboard: Clipboard, contents: Transferable) {
+            lostOwnership = true
+        }
+    }
+
     private fun readClipboard(): CopiedData? {
+        if (MacOsClipboardRevision.isSensitive()) return null
         return try {
             var result: CopiedData? = null
             SwingUtilities.invokeAndWait {

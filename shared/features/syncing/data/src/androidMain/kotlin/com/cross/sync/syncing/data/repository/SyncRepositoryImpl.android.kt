@@ -22,8 +22,17 @@ class AndroidSyncRepositoryImpl(
         return result.map { client.observeConnectedState() }
     }
 
-    private fun startServiceIfNeeded(): Result<Unit> = runCatchingForApi {
-        val intent = Intent(context, SyncForegroundService::class.java)
+    override suspend fun reconnect(): Result<Flow<ClientConnectState>> {
+        if (!context.hasLocalNetworkAccess()) {
+            return Result.failure(LocalNetworkPermissionRequiredException())
+        }
+        client.disconnect()
+        return startServiceIfNeeded(SyncForegroundService.ACTION_RECONNECT_SYNC)
+            .map { client.observeConnectedState() }
+    }
+
+    private fun startServiceIfNeeded(action: String? = null): Result<Unit> = runCatchingForApi {
+        val intent = Intent(context, SyncForegroundService::class.java).apply { this.action = action }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             context.startForegroundService(intent)

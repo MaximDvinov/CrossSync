@@ -1,5 +1,6 @@
 package com.cross.sync.syncing.domain.usecases
 
+import com.cross.sync.clipboard.domain.entity.ClipboardWriteOutcome
 import com.cross.sync.clipboard.domain.entity.CopiedData
 import com.cross.sync.clipboard.domain.repository.SystemClipboardRepository
 import com.cross.sync.notifications.domain.entity.SyncedNotification
@@ -20,11 +21,12 @@ class NotificationAuthorizationCodeCopierTest {
         val clipboard = FakeClipboard()
         val copier = NotificationAuthorizationCodeCopier(clipboard)
         var suppressed: String? = null
-        clipboard.beforeWrite = { assertEquals("012345", suppressed) }
+        clipboard.beforeWrite = { assertEquals(null, suppressed) }
         copier.copyIfPresent(notification(body = "Код подтверждения: 012345"), now) {
             suppressed = it.text
         }
         assertEquals(listOf("012345"), clipboard.writes)
+        assertEquals("012345", suppressed)
     }
 
     @Test
@@ -82,6 +84,24 @@ class NotificationAuthorizationCodeCopierTest {
         Unit
     }
 
+    @Test
+    fun staleAuthorizationCodeDoesNotReplaceNewerManualClipboardWrite() = runBlocking {
+        val clipboard = FakeClipboard().apply { revision = 7L }
+        val copier = NotificationAuthorizationCodeCopier(clipboard)
+        var suppressed = false
+        clipboard.beforeConditionalWrite = {
+            clipboard.revision = 8L
+            clipboard.state.value = CopiedData.Text(id = 0, text = "manual", applicationId = "editor")
+            clipboard.writes += "manual"
+        }
+
+        copier.copyIfPresent(notification(), now, 7L) { suppressed = true }
+
+        assertEquals(listOf("manual"), clipboard.writes)
+        assertEquals("manual", (clipboard.state.value as CopiedData.Text).text)
+        assertTrue(!suppressed)
+    }
+
     private fun notification(body: String = "OTP: 123456") = SyncedNotification(
         deviceId = "phone", notificationKey = "message", packageName = "any.push.app",
         appName = "Any app", title = "", body = body, postedAt = now, updatedAt = now,
@@ -90,11 +110,24 @@ class NotificationAuthorizationCodeCopierTest {
     private class FakeClipboard : SystemClipboardRepository {
         val writes = mutableListOf<String>()
         var beforeWrite: () -> Unit = {}
-        private val state = MutableStateFlow<CopiedData?>(null)
+        var beforeConditionalWrite: () -> Unit = {}
+        var revision: Long? = null
+        val state = MutableStateFlow<CopiedData?>(null)
         override suspend fun setData(copiedData: CopiedData) {
             beforeWrite()
             writes += (copiedData as CopiedData.Text).text
             state.value = copiedData
+        }
+        override suspend fun clipboardRevision(): Long? = revision
+        override suspend fun setDataIfRevision(copiedData: CopiedData, expectedRevision: Long): ClipboardWriteOutcome {
+            beforeConditionalWrite()
+            val current = revision ?: return ClipboardWriteOutcome.Failed("Revision unavailable")
+            if (current != expectedRevision) return ClipboardWriteOutcome.RevisionChanged(current)
+            beforeWrite()
+            writes += (copiedData as CopiedData.Text).text
+            state.value = copiedData
+            revision = current + 1
+            return ClipboardWriteOutcome.Written(revision)
         }
         override suspend fun getData(): CopiedData? = state.value
         override fun observeData(): StateFlow<CopiedData?> = state

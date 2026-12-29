@@ -54,6 +54,14 @@ class LocalClipboardRepositoryImpl(
         categoryDao.deleteById(id)
     }
 
+    override suspend fun replaceCategoryBindings(categoryId: Long, copiedDataIds: List<Long>) {
+        categoryDao.replaceBindings(categoryId, copiedDataIds)
+    }
+
+    override suspend fun removeCopiedDataFromCategory(copiedDataId: Long, categoryId: Long) {
+        categoryDao.removeBinding(copiedDataId, categoryId)
+    }
+
     override suspend fun addCopiedDataToCategory(
         copiedDataId: Long,
         categoryId: Long,
@@ -88,11 +96,64 @@ class LocalClipboardRepositoryImpl(
         return clipboardDao.getAllCopiedData().map { it.toDomain() }
     }
 
+    override suspend fun getAllCopiedDataIds(): List<Long> {
+        return clipboardDao.getAllCopiedDataIds()
+    }
+
     override fun observeCopiedData(): Flow<List<CopiedData>> {
         return clipboardDao.getAllCopiedDataFlow().map { data ->
             data.map { it.toDomain() }
         }
     }
+
+    override fun observeCopiedDataPage(
+        offset: Int,
+        limit: Int,
+        categoryId: Long?,
+        uncategorized: Boolean,
+        query: String?,
+    ): Flow<List<CopiedData>> {
+        val page = if (!query.isNullOrBlank()) {
+            clipboardDao.searchCopiedDataPageFlow(
+                query = query.toSqlLikePattern(),
+                categoryId = categoryId,
+                uncategorized = uncategorized,
+                limit = limit,
+                offset = offset,
+            )
+        } else when {
+            uncategorized -> clipboardDao.getUncategorizedCopiedDataPageFlow(limit, offset)
+            categoryId != null -> categoryDao.getCopiedDataPageByCategoryFlow(categoryId, limit, offset)
+            else -> clipboardDao.getCopiedDataPageFlow(limit, offset)
+        }
+        return page.map { data -> data.map { it.toDomain() } }
+    }
+
+    override suspend fun getCopiedDataPage(
+        offset: Int,
+        limit: Int,
+        categoryId: Long?,
+        uncategorized: Boolean,
+        query: String?,
+    ): List<CopiedData> {
+        val page = if (!query.isNullOrBlank()) {
+            clipboardDao.searchCopiedDataPage(
+                query = query.toSqlLikePattern(),
+                categoryId = categoryId,
+                uncategorized = uncategorized,
+                limit = limit,
+                offset = offset,
+            )
+        } else when {
+            uncategorized -> clipboardDao.getUncategorizedCopiedDataPage(limit, offset)
+            categoryId != null -> categoryDao.getCopiedDataPageByCategory(categoryId, limit, offset)
+            else -> clipboardDao.getCopiedDataPage(limit, offset)
+        }
+        return page.map { it.toDomain() }
+    }
+
+    private fun String.toSqlLikePattern(): String =
+        "%${replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
 
     override fun observeCopiedDataByCategory(categoryId: Long): Flow<List<CopiedData>> {
         return categoryDao.getAllCopiedByCategoryDataFlow(categoryId)

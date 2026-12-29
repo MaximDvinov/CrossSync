@@ -32,6 +32,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -49,6 +50,11 @@ class AndroidNotificationListener : NotificationListenerService() {
         super.onCreate()
         appContext = applicationContext
         instance = this
+        serviceScope.launch {
+            GlobalContext.get().get<SettingPreferencesStore>().observeRemoteNotificationRules().collect {
+                if (listenerConnected) publishActive(force = true)
+            }
+        }
     }
 
     override fun onListenerConnected() {
@@ -117,7 +123,9 @@ class AndroidNotificationListener : NotificationListenerService() {
     private fun shouldTrack(sbn: StatusBarNotification): Boolean {
         return sbn.user == Process.myUserHandle() &&
             sbn.packageName != packageName &&
-            sbn.packageName !in GlobalContext.get().get<SettingPreferencesStore>().getExcludedApplicationIds()
+            sbn.packageName !in GlobalContext.get().get<SettingPreferencesStore>().getExcludedApplicationIds() &&
+            GlobalContext.get().get<SettingPreferencesStore>().remoteNotificationRule(sbn.packageName) !=
+                com.cross.sync.setting.domain.ApplicationNotificationRule.OFF
     }
 
     private suspend fun reconcileAll(force: Boolean, isSnapshot: Boolean = false) {
@@ -176,6 +184,12 @@ class AndroidNotificationListener : NotificationListenerService() {
         force: Boolean,
         isSnapshot: Boolean,
     ) {
+        val preferences = GlobalContext.get().get<SettingPreferencesStore>()
+        if (preferences.getNotificationRule(sbn.packageName) == com.cross.sync.setting.domain.ApplicationNotificationRule.OFF ||
+            preferences.remoteNotificationRule(sbn.packageName) == com.cross.sync.setting.domain.ApplicationNotificationRule.OFF) {
+            removePublished(sbn.key)
+            return
+        }
         val notification = sbn.toSyncedNotification(
             context = applicationContext,
             includeContent = notificationSettings().notificationContentEnabled,
@@ -208,7 +222,9 @@ class AndroidNotificationListener : NotificationListenerService() {
         active.clear()
     }
 
-    private fun isSyncEnabled(): Boolean = notificationSettings().notificationSyncEnabled
+    private fun isSyncEnabled(): Boolean = notificationSettings().let {
+        it.notificationSyncEnabled && !it.automaticSyncPaused
+    }
 
     private suspend fun publishActiveNotifications(force: Boolean = true) {
         eventMutex.withLock {

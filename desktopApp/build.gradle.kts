@@ -21,7 +21,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
 }
 
-val appVersion = providers.gradleProperty("appVersion").orElse("1.5.1").get()
+val appVersion = providers.gradleProperty("appVersion").orElse("2.0.0").get()
 
 kotlin {
     jvmToolchain(21)
@@ -185,7 +185,9 @@ compose.desktop {
     }
 }
 
-tasks.matching { it.name == "createDistributable" || it.name == "prepareAppResources" }.configureEach {
+tasks.matching {
+    it.name in setOf("createDistributable", "prepareAppResources", "prepareReleaseAppResources", "run", "hotRun")
+}.configureEach {
     dependsOn(compileMacNotificationBridge)
 }
 

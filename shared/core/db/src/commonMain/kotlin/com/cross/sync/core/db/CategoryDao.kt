@@ -9,6 +9,7 @@ import androidx.room.Update
 import com.cross.sync.core.db.entities.CategoryCopiedDataCrossRef
 import com.cross.sync.core.db.entities.CategoryEntity
 import com.cross.sync.core.db.entities.CategoryWithCopiedData
+import com.cross.sync.core.db.entities.CopiedDataEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -25,6 +26,30 @@ interface CategoryDao {
     @Transaction
     @Query("SELECT * FROM category WHERE categoryId = :id LIMIT 1")
     fun getAllCopiedByCategoryDataFlow(id: Long): Flow<CategoryWithCopiedData?>
+
+    @Query(
+        """
+        SELECT copied_data.* FROM copied_data
+        INNER JOIN CategoryCopiedDataCrossRef
+            ON copied_data.copiedDataId = CategoryCopiedDataCrossRef.copiedDataId
+        WHERE CategoryCopiedDataCrossRef.categoryId = :id
+        ORDER BY copied_data.dateTime DESC, copied_data.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getCopiedDataPageByCategoryFlow(id: Long, limit: Int, offset: Int): Flow<List<CopiedDataEntity>>
+
+    @Query(
+        """
+        SELECT copied_data.* FROM copied_data
+        INNER JOIN CategoryCopiedDataCrossRef
+            ON copied_data.copiedDataId = CategoryCopiedDataCrossRef.copiedDataId
+        WHERE CategoryCopiedDataCrossRef.categoryId = :id
+        ORDER BY copied_data.dateTime DESC, copied_data.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun getCopiedDataPageByCategory(id: Long, limit: Int, offset: Int): List<CopiedDataEntity>
 
     @Transaction
     @Query("SELECT * FROM category WHERE  categoryId = :id LIMIT 1")
@@ -53,6 +78,12 @@ interface CategoryDao {
 
     @Query("DELETE FROM CategoryCopiedDataCrossRef WHERE copiedDataId = :copiedDataId AND categoryId = :categoryId")
     suspend fun removeBinding(copiedDataId: Long, categoryId: Long)
+
+    @Transaction
+    suspend fun replaceBindings(categoryId: Long, copiedDataIds: List<Long>) {
+        removeCategoryBindings(categoryId)
+        copiedDataIds.forEach { insert(CategoryCopiedDataCrossRef(categoryId, it)) }
+    }
 
     @Transaction
     suspend fun moveBinding(copiedDataId: Long, fromCategoryId: Long?, toCategoryId: Long) {

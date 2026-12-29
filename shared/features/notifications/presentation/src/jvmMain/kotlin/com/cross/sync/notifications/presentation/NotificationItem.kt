@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -74,6 +75,7 @@ import org.jetbrains.compose.resources.painterResource
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.util.UUID
 import kotlin.io.encoding.Base64
 import kotlin.time.Duration.Companion.milliseconds
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -269,11 +271,13 @@ private fun NotificationContent(
         }
         val avatar = notification.media?.avatar
         if (avatar == null) {
-            NotificationText(
-                notification = notification,
-                compact = compact,
-                showFullText = showFullText,
-            )
+            SelectionContainer {
+                NotificationText(
+                    notification = notification,
+                    compact = compact,
+                    showFullText = showFullText,
+                )
+            }
         } else {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -285,12 +289,13 @@ private fun NotificationContent(
                     contentDescription = "Notification avatar",
                     contentScale = ContentScale.Crop,
                 )
-                NotificationText(
-                    notification = notification,
-                    compact = compact,
-                    showFullText = showFullText,
-                    modifier = Modifier.weight(1f),
-                )
+                SelectionContainer(modifier = Modifier.weight(1f)) {
+                    NotificationText(
+                        notification = notification,
+                        compact = compact,
+                        showFullText = showFullText,
+                    )
+                }
             }
         }
         notification.media?.image?.let { encoded ->
@@ -476,7 +481,7 @@ fun NotificationPopupCard(
                 viewModel.invoke(notification, actionIndex)
             },
             onReply = { actionIndex, text ->
-                viewModel.reply(notification, actionIndex, text)
+                viewModel.reply(notification, actionIndex, text, UUID.randomUUID().toString())
             },
             onReplyRequested = onReplyRequested,
             onInteraction = onInteraction,

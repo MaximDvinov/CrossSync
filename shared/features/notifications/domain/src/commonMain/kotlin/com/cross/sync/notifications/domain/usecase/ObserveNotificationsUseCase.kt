@@ -7,4 +7,5 @@ class ObserveNotificationsUseCase(
 ) {
     operator fun invoke() = repository.observeNotifications()
     fun active() = repository.observeActiveNotifications()
+    fun lastSyncAt() = repository.observeLastSyncAt()
 }

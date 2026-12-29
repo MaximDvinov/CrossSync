@@ -2,6 +2,7 @@ package com.cross.sync.syncing.runtime
 
 import com.cross.sync.notifications.domain.entity.NotificationKind
 import com.cross.sync.notifications.domain.entity.SyncedNotification
+import com.cross.sync.setting.domain.ApplicationNotificationRule
 import com.cross.sync.setting.domain.DesktopNotificationDelivery
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -54,6 +55,32 @@ class NotificationDeliveryCoordinatorTest {
             assertEquals(if (mode.showsSystem) listOf(normal) else emptyList(), system)
             assertEquals(if (mode.showsPopup) listOf(normal) else emptyList(), popup)
         }
+    }
+
+    @Test
+    fun applicationRulesSuppressBannersAndLiveUpdates() {
+        val system = mutableListOf<SyncedNotification>()
+        val popup = mutableListOf<SyncedNotification>()
+        var live: SyncedNotification? = null
+        val coordinator = NotificationDeliveryCoordinator(
+            { DesktopNotificationDelivery.BOTH }, system::add, popup::add, {},
+            liveUpdate = { live = it },
+            rule = { app ->
+                when (app) {
+                    "history" -> ApplicationNotificationRule.HISTORY_ONLY
+                    "off" -> ApplicationNotificationRule.OFF
+                    else -> ApplicationNotificationRule.BANNER_AND_HISTORY
+                }
+            },
+        )
+        coordinator.onChanged(emptyList())
+        val history = notification("history", 1).copy(packageName = "history")
+        val off = notification("off", 2).copy(packageName = "off", isOngoing = true)
+        val banner = notification("banner", 3)
+        coordinator.onChanged(listOf(history, off, banner))
+        assertEquals(listOf(banner), system)
+        assertEquals(listOf(banner), popup)
+        assertNull(live)
     }
 
     private fun notification(key: String, version: Long) = SyncedNotification(

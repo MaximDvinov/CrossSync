@@ -10,6 +10,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,12 +20,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.BasicText
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
@@ -36,6 +42,12 @@ import com.cross.sync.notifications.domain.entity.SyncedNotification
 import com.cross.sync.theme.AppTheme
 import com.cross.sync.theme.icons.ArrowLeft
 import com.cross.sync.components.rememberScreenViewModel
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
+import java.util.UUID
 
 @Composable
 fun NotificationScreen(
@@ -52,11 +64,15 @@ fun NotificationScreen(
             notifications = state.notifications,
             actionError = state.actionError,
             pendingActions = state.pendingActions,
+            lastSyncAtEpochMillis = state.lastSyncAtEpochMillis,
+            isLoaded = state.isLoaded,
             onBack = onBack,
             onClearHistory = viewModel::clearHistory,
             onDismiss = viewModel::dismiss,
             onAction = viewModel::invoke,
-            onReply = viewModel::reply,
+            onReply = { notification, index, text ->
+                viewModel.reply(notification, index, text, UUID.randomUUID().toString())
+            },
             compact = compact,
         )
     }
@@ -72,15 +88,29 @@ private fun NotificationContent(
     onDismiss: (SyncedNotification) -> Unit,
     onAction: (SyncedNotification, Int) -> Unit,
     onReply: (SyncedNotification, Int, String) -> Unit,
+    lastSyncAtEpochMillis: Long,
+    isLoaded: Boolean,
     compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val horizontalPadding = if (compact) 10.dp else 20.dp
     var showArchive by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     val activeNotifications = notifications.filter { it.isActive }
     val archivedNotifications = notifications.filterNot { it.isActive }
-    val visibleNotifications = if (showArchive) archivedNotifications else activeNotifications
+    val selectedNotifications = if (showArchive) archivedNotifications else activeNotifications
+    val query = searchQuery.trim()
+    val visibleNotifications = selectedNotifications.filter { notification ->
+        query.isEmpty() || notification.appName.contains(query, ignoreCase = true) ||
+            (notification.hasPreview && (notification.title.contains(query, ignoreCase = true) || notification.body.contains(query, ignoreCase = true)))
+    }
     val visibleEntries = visibleNotifications.toDisplayEntries()
+    val lastSyncText = remember(lastSyncAtEpochMillis) {
+        if (lastSyncAtEpochMillis > 0L) {
+            val formatter = DateTimeFormatter.ofLocalizedDateTime(FormatStyle.SHORT).withLocale(Locale.getDefault())
+            "Last synced ${Instant.ofEpochMilli(lastSyncAtEpochMillis).atZone(ZoneId.systemDefault()).format(formatter)}"
+        } else null
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         TopBar(
@@ -130,6 +160,22 @@ private fun NotificationContent(
             modifier = Modifier.padding(horizontal = horizontalPadding),
         )
 
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 6.dp),
+            label = { Text("Search notifications") },
+            singleLine = true,
+        )
+
+        if (!showArchive && lastSyncText != null) {
+            BasicText(
+                text = lastSyncText,
+                modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
+                style = AppTheme.typography.regular12.copy(color = AppTheme.colors.onSurface),
+            )
+        }
+
         actionError?.let { error ->
             AppMessage(
                 text = error,
@@ -138,10 +184,14 @@ private fun NotificationContent(
             )
         }
 
-        if (visibleEntries.isEmpty()) {
+        if (!isLoaded) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+        } else if (visibleEntries.isEmpty()) {
             EmptyNotifications(
                 modifier = Modifier.padding(horizontal = horizontalPadding, vertical = 4.dp),
-                title = if (showArchive) "No archived notifications" else "No active notifications",
+                title = if (query.isNotEmpty()) "No results" else if (showArchive) "No archived notifications" else "No active notifications",
                 compact = compact,
             )
         } else {

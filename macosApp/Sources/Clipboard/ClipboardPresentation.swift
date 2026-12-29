@@ -7,16 +7,16 @@ enum ClipboardPresentation {
     private static let richText = NSCache<NSString, NSAttributedString>()
     private static let images = NSCache<NSString, NSImage>()
 
-    static func text(item: CopiedDataStable, preview: Bool) -> AttributedString {
+    static func text(item: CopiedDataStable, preview: Bool, increasedContrast: Bool = false, previewSize: CGFloat = 12) -> AttributedString {
         guard let formatted = item as? CopiedDataStable.FormattedText else {
             var result = AttributedString(NativePresentation.shared.text(item: item))
-            result.font = .system(size: preview ? 12 : 14)
+            result.font = .system(size: preview ? previewSize : 14)
             return result
         }
-        return text(source: formatted.text, plain: formatted.plainText, mimeType: formatted.mimeType, preview: preview)
+        return text(source: formatted.text, plain: formatted.plainText, mimeType: formatted.mimeType, preview: preview, increasedContrast: increasedContrast, previewSize: previewSize)
     }
 
-    static func text(source: String, plain: String, mimeType: String, preview: Bool) -> AttributedString {
+    static func text(source: String, plain: String, mimeType: String, preview: Bool, increasedContrast: Bool = false, previewSize: CGFloat = 12) -> AttributedString {
         let key = "\(mimeType):\(source)" as NSString
         let attributed: NSAttributedString
         if let cached = richText.object(forKey: key) { attributed = cached }
@@ -33,7 +33,7 @@ enum ClipboardPresentation {
                 data = source.hasPrefix("{\\rtf") ? source.data(using: .isoLatin1) : nil
             default:
                 var result = AttributedString(plain)
-                result.font = .system(size: preview ? 12 : 14)
+                result.font = .system(size: preview ? previewSize : 14)
                 return result
             }
             if let data, let parsed = try? NSAttributedString(data: data,
@@ -48,7 +48,7 @@ enum ClipboardPresentation {
         let range = NSRange(location: 0, length: normalized.length)
         attributed.enumerateAttribute(.font, in: range) { value, run, _ in
             let original = value as? NSFont ?? .systemFont(ofSize: 14)
-            let size = preview ? 12 : min(max(original.pointSize, 12), 28)
+            let size = preview ? previewSize : min(max(original.pointSize, 12), 28)
             normalized.addAttribute(.font, value: NSFont(descriptor: original.fontDescriptor, size: size) ?? .systemFont(ofSize: size), range: run)
         }
         // Neutral source text follows appearance; saturated source colors survive.
@@ -66,6 +66,10 @@ enum ClipboardPresentation {
             if let color = value as? NSColor, followsAppearance(color) {
                 normalized.addAttribute(.backgroundColor, value: NSColor.textBackgroundColor, range: run)
             }
+        }
+        if increasedContrast {
+            normalized.addAttribute(.foregroundColor, value: NSColor.labelColor, range: range)
+            normalized.removeAttribute(.backgroundColor, range: range)
         }
         if preview {
             normalized.removeAttribute(.backgroundColor, range: range)

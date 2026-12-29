@@ -1,19 +1,79 @@
 import SwiftUI
 @preconcurrency import CrossSyncShared
 
+enum NotificationsEvent {
+    case dismiss(SyncedNotification)
+    case open(SyncedNotification)
+    case invoke(SyncedNotification, Int32)
+    case reply(SyncedNotification, Int32, String, String)
+    case clear
+}
+
+struct NotificationsNavigationState {
+    var archive = false
+    var searching = false
+    var search = "" {
+        didSet {
+            if oldValue.trimmingCharacters(in: .whitespacesAndNewlines) != query {
+                searchScrollAnchors.removeAll()
+            }
+        }
+    }
+    var scrollAnchors: [Bool: String] = [:]
+    var searchScrollAnchors: [Bool: String] = [:]
+    var openGroups = Set<String>()
+
+    var query: String { search.trimmingCharacters(in: .whitespacesAndNewlines) }
+}
+
+struct NotificationDraft {
+    var text = ""
+    var actionIndex: Int32?
+    var attemptID: String?
+}
+
 struct NotificationsView: View {
+    private struct ListScope: Hashable {
+        let archive: Bool
+        let query: String
+    }
+
     let state: NotificationState
     let onEvent: (NotificationsEvent) -> Void
     var compact = false
-    @State private var archive = false
-    @State private var searching = false
-    @State private var search = ""
+    var navigation: Binding<NotificationsNavigationState>? = nil
+    var drafts: Binding<[String: NotificationDraft]>? = nil
+    var needsDevice = false
+    var onShowDevices: (() -> Void)? = nil
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var localNavigation = NotificationsNavigationState()
+    @State private var revealed = false
+    @FocusState private var searchFocused: Bool
+    private var navigationState: Binding<NotificationsNavigationState> { navigation ?? $localNavigation }
+    private var archive: Bool { navigationState.archive.wrappedValue }
+    private var searching: Bool { navigationState.searching.wrappedValue }
+    private var query: String { navigationState.wrappedValue.query }
     private var showsArchive: Bool { archive }
+    private var scrollAnchor: Binding<String?> {
+        let scope = ListScope(archive: archive, query: query)
+        let navigation = navigationState
+        let positions = scope.query.isEmpty ? navigation.scrollAnchors : navigation.searchScrollAnchors
+        return Binding(
+            get: { positions.wrappedValue[scope.archive] },
+            set: { anchor in
+                guard let anchor, navigation.wrappedValue.query == scope.query else { return }
+                positions.wrappedValue[scope.archive] = anchor
+            },
+        )
+    }
     @State private var clearing = false
-    private var groups: [NotificationGroup] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+    private var groups: [NotificationGroup] { visibleGroups(archive: archive, query: query) }
+
+    private func visibleGroups(archive: Bool, query: String) -> [NotificationGroup] {
         let visible = state.notifications.filter {
-            (showsArchive ? !$0.isActive : $0.isActive) &&
+            (archive ? !$0.isActive : $0.isActive) &&
                 (query.isEmpty || $0.appName.localizedCaseInsensitiveContains(query) ||
                  ($0.hasPreview && ($0.title.localizedCaseInsensitiveContains(query) || $0.body.localizedCaseInsensitiveContains(query))))
         }
@@ -22,76 +82,242 @@ struct NotificationsView: View {
         }
         return grouped.values.map { entries in
             let children = entries.filter { !$0.isGroupSummary }
-            return NotificationGroup(notifications: (children.isEmpty ? entries : children).sorted { $0.updatedAt > $1.updatedAt })
-        }.sorted { ($0.notifications.first?.updatedAt ?? 0) > ($1.notifications.first?.updatedAt ?? 0) }
+            return NotificationGroup(notifications: (children.isEmpty ? entries : children).sorted {
+                if $0.updatedAt == $1.updatedAt { return notificationID($0) < notificationID($1) }
+                return $0.updatedAt > $1.updatedAt
+            })
+        }.sorted {
+            let first = $0.notifications.first?.updatedAt ?? 0
+            let second = $1.notifications.first?.updatedAt ?? 0
+            return first == second ? $0.id < $1.id : first > second
+        }
     }
-    private var items: [SyncedNotification] { groups.flatMap(\.notifications) }
+    private func count(archive: Bool) -> Int {
+        visibleGroups(archive: archive, query: "").reduce(0) { $0 + $1.notifications.count }
+    }
 
     var body: some View {
+        results
+            .modifier(WorkspaceScrollHeader { controls })
+            .confirmationDialog("Clear notification history?", isPresented: $clearing) {
+                Button("Clear", role: .destructive) { onEvent(.clear) }
+            } message: { Text("This removes the local history for all devices, including notifications hidden by search.") }
+    }
+
+    private var controls: some View {
         VStack(spacing: 0) {
             if let error = state.actionError {
-                Label(error, systemImage: "exclamationmark.triangle").font(.callout)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(14).background(.quaternary)
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(WorkspacePalette(scheme, contrast).surface, in: RoundedRectangle(cornerRadius: 10))
+                    .padding(.horizontal, contentInset)
+                    .padding(.bottom, 8)
             }
             HStack(spacing: 8) {
-                Picker("Notifications", selection: $archive) {
-                    Text("Active").tag(false)
-                    Text("History").tag(true)
-                }.pickerStyle(.segmented).labelsHidden().frame(width: compact ? 180 : 220)
-                Spacer(minLength: 0)
-                Button { searching.toggle(); if !searching { search = "" } } label: { Image(systemName: "magnifyingglass") }
-                    .buttonStyle(.borderless).help("Search notifications")
-                Button { clearing = true } label: { Image(systemName: "trash") }
-                    .buttonStyle(.borderless).disabled(state.notifications.isEmpty).help("Clear history")
-            }.controlSize(compact ? .small : .regular).padding(.horizontal, compact ? 10 : 20).padding(.vertical, compact ? 6 : 10)
-            if searching {
-                TextField("Search notifications", text: $search).textFieldStyle(.roundedBorder)
-                    .padding(.horizontal, compact ? 10 : 20).padding(.bottom, 8)
+                filter
+                if compact { clearButton }
             }
-            cardList
-            Divider()
-            HStack {
-                Text("\(items.count) \(showsArchive ? "archived" : "active") notifications").font(.caption).foregroundStyle(.secondary)
-                Spacer()
-            }.padding(.horizontal, compact ? 10 : 20).padding(.vertical, 6)
+            .padding(.horizontal, contentInset)
+            .padding(.bottom, compact ? 6 : 12)
+            searchField
+                .padding(.horizontal, contentInset)
+                .padding(.bottom, 8)
+            if let lastSync {
+                Text("Last synced \(lastSync, style: .relative) ago")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, contentInset)
+                    .padding(.bottom, 8)
+            }
         }
-        .confirmationDialog("Clear notification history?", isPresented: $clearing) {
-            Button("Clear", role: .destructive) { onEvent(.clear) }
-        } message: { Text("This removes the local history for all devices, including notifications hidden by search.") }
     }
 
-    private var empty: some View {
-        ContentUnavailableView(search.isEmpty ? (showsArchive ? "No archived notifications" : "You're all caught up") : "No results",
-            systemImage: search.isEmpty ? "bell" : "magnifyingglass",
-            description: Text(search.isEmpty ? (showsArchive ? "Past notifications will appear here." : "Notifications appear when your Android device is connected.") : "Try another search."))
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    @ViewBuilder private var results: some View {
+        if state.isLoaded {
+            cardList
+        } else {
+            ProgressView("Loading notifications").frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
     }
 
-    @ViewBuilder private var cardList: some View {
-        if groups.isEmpty { empty }
-        else {
-            ScrollView {
-                LazyVStack(spacing: compact ? 8 : 12) {
-                    ForEach(groups) { entry in
-                        let group = entry.notifications
-                        if group.count > 1 {
-                            DisclosureGroup("\(group[0].appName) · \(group.count)") {
-                                ForEach(group.map(NotificationItem.init)) { item in
-                                    card(item.notification)
+    private var contentInset: CGFloat { compact ? 10 : WorkspaceLayout.inset }
+
+    private var lastSync: Date? {
+        guard !archive, state.connectedDeviceIds.isEmpty, state.lastSyncAtEpochMillis > 0 else { return nil }
+        return Date(timeIntervalSince1970: Double(state.lastSyncAtEpochMillis) / 1000)
+    }
+
+    private var filter: some View {
+        HStack(spacing: 8) {
+            filterButton("Active (\(count(archive: false)))", archive: false)
+            filterButton("Archive (\(count(archive: true)))", archive: true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Notification filter")
+    }
+
+    private func filterButton(_ title: String, archive value: Bool) -> some View {
+        let selected = archive == value
+        let palette = WorkspacePalette(scheme, contrast)
+        return Button {
+            navigationState.archive.wrappedValue = value
+        } label: {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .foregroundStyle(selected ? palette.background : palette.secondary)
+                .background(selected ? palette.text : palette.control, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .animation(reduceMotion ? nil : WorkspaceLayout.motion, value: selected)
+    }
+
+    private var searchField: some View {
+        let palette = WorkspacePalette(scheme, contrast)
+        return HStack(spacing: 8) {
+            Button {
+                searchFocused = true
+            } label: {
+                ReiconGlyph(.search, size: 18).foregroundStyle(.secondary)
+            }
+            .buttonStyle(.plain)
+            .keyboardShortcut("f", modifiers: .command)
+            .accessibilityLabel("Focus notification search")
+            TextField("Search notifications", text: navigationState.search)
+                .textFieldStyle(.plain)
+                .focused($searchFocused)
+                .task {
+                    guard searching else { return }
+                    await Task.yield()
+                    if !Task.isCancelled { searchFocused = true }
+                }
+                .onChange(of: searchFocused) { _, focused in navigationState.searching.wrappedValue = focused }
+                .onExitCommand { stopSearch() }
+            if !query.isEmpty {
+                Button(action: stopSearch) {
+                    ReiconGlyph(.xmark, size: 16)
+                        .frame(width: 26, height: 24)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: compact ? 32 : 40)
+        .background(palette.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay {
+            RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(searchFocused ? Color(nsColor: .keyboardFocusIndicatorColor) : palette.rule)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func stopSearch() {
+        searchFocused = false
+        navigationState.searching.wrappedValue = false
+        navigationState.search.wrappedValue = ""
+    }
+
+    private var clearButton: some View {
+        WorkspaceIconButton(.trash, "Clear notification history", compact: true) {
+            clearing = true
+        }
+        .disabled(state.notifications.isEmpty)
+    }
+
+    @ViewBuilder private var empty: some View {
+        if !query.isEmpty {
+            NativeEmptyState("No results", icon: .search, message: "Try another search.")
+        } else if showsArchive {
+            NativeEmptyState("No archived notifications", icon: .notification)
+        } else if needsDevice, let onShowDevices {
+            NativeEmptyState("No Android device paired", icon: .notification,
+                             message: "Pair a device to see its notifications on this Mac.") {
+                Button(action: onShowDevices) {
+                    Text("Open Devices").workspaceActionLabel()
+                }
+                .workspaceGlassButton(prominent: true)
+            }
+        } else {
+            NativeEmptyState("No active notifications", icon: .notification,
+                             message: "Notifications appear when your Android device is connected.")
+        }
+    }
+
+    private var cardList: some View {
+        let groups = groups
+        let scope = ListScope(archive: archive, query: query)
+        let anchor = scrollAnchor
+        return ScrollViewReader { reader in
+            ZStack {
+                ScrollView {
+                    LazyVStack(spacing: 8) {
+                        ForEach(groups) { entry in
+                            Group {
+                                let group = entry.notifications
+                                if group.count > 1 {
+                                    DisclosureGroup("\(group[0].appName) · \(group.count)", isExpanded: groupExpansion(entry.id)) {
+                                        ForEach(group.map(NotificationItem.init)) { item in
+                                            card(item.notification).transition(.opacity)
+                                        }
+                                    }
+                                    .padding(10)
+                                    .background(WorkspacePalette(scheme, contrast).surface,
+                                                in: RoundedRectangle(cornerRadius: WorkspaceLayout.radius))
+                                } else if let notification = group.first {
+                                    card(notification)
                                 }
                             }
-                        } else if let notification = group.first { card(notification) }
+                            .id(entry.id)
+                            .transition(.opacity)
+                        }
                     }
-                }.padding(.horizontal, compact ? 10 : 20).padding(.bottom, 12)
+                    .scrollTargetLayout()
+                    .padding(.horizontal, contentInset).padding(.bottom, 12)
+                }
+                .scrollPosition(id: anchor, anchor: .top)
+                .accessibilityHidden(groups.isEmpty)
+                .onChange(of: scope) { _, _ in
+                    if let id = anchor.wrappedValue ?? groups.first?.id {
+                        reader.scrollTo(id, anchor: .top)
+                    }
+                }
+                if groups.isEmpty { empty.transition(.opacity) }
+            }
+            .animation(reduceMotion ? nil : WorkspaceLayout.historyMotion,
+                       value: groups.map { $0.notifications.map(notificationID) })
+        }
+        .opacity(reduceMotion || revealed ? 1 : 0)
+        .task {
+            guard !revealed else { return }
+            withAnimation(reduceMotion ? nil : WorkspaceLayout.historyMotion) {
+                revealed = true
             }
         }
+    }
+
+    private func groupExpansion(_ id: String) -> Binding<Bool> {
+        Binding(
+            get: { navigationState.openGroups.wrappedValue.contains(id) },
+            set: { expanded in
+                if expanded {
+                    navigationState.openGroups.wrappedValue.insert(id)
+                } else {
+                    navigationState.openGroups.wrappedValue.remove(id)
+                }
+            },
+        )
     }
 
     private func card(_ notification: SyncedNotification) -> some View {
-        NotificationCard(notification: notification, state: state, onEvent: onEvent)
-            .padding(.horizontal, 12).padding(.vertical, 4)
-            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.12), lineWidth: 0.5))
+        NotificationCard(notification: notification, state: state, onEvent: onEvent, drafts: drafts, compact: compact)
     }
 
 }
@@ -101,55 +327,161 @@ struct NotificationCard: View {
     let state: NotificationState
     let onEvent: (NotificationsEvent) -> Void
     var popupDismiss: (() -> Void)? = nil
-    @State private var reply = ""
-    @State private var replyIndex: Int32?
+    var drafts: Binding<[String: NotificationDraft]>? = nil
+    var compact = false
+    @State private var localDraft = NotificationDraft()
+    @FocusState private var replyFocused: Bool
+
+    private var draft: Binding<NotificationDraft> {
+        guard let drafts else { return $localDraft }
+        let id = notificationID(notification)
+        return Binding(
+            get: { drafts.wrappedValue[id] ?? NotificationDraft() },
+            set: { value in
+                drafts.wrappedValue[id] = value.actionIndex == nil ? nil : value
+            }
+        )
+    }
+
+    private var reply: String { draft.text.wrappedValue }
+    private var replyIndex: Int32? {
+        get { draft.actionIndex.wrappedValue }
+        nonmutating set { draft.actionIndex.wrappedValue = newValue }
+    }
+    private var replyAttemptID: String? {
+        get { draft.attemptID.wrappedValue }
+        nonmutating set { draft.attemptID.wrappedValue = newValue }
+    }
     private var pending: Bool { state.pendingActions.contains(notificationID(notification)) }
+    private var deviceConnected: Bool { state.connectedDeviceIds.contains(notification.deviceId) }
+    private var replyOutcome: NotificationReplyOutcome? { state.replyOutcomes[notificationID(notification)] }
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                NotificationImage(base64: notification.media?.appIcon, size: 24)
-                Text(notification.appName).font(.headline).lineLimit(1)
-                if !notification.isRead { Circle().fill(.tint).frame(width: 6, height: 6).accessibilityLabel("Unread") }
-                Spacer()
-                Text(Date(timeIntervalSince1970: Double(notification.postedAt) / 1000), style: .time).font(.caption).foregroundStyle(.secondary)
+        NativeListRow(cornerRadius: compact ? 10 : 12) {
+            content.padding(.horizontal, 10)
+        }
+    }
+
+    private var content: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let appIcon = notification.media?.appIcon { NotificationImage(base64: appIcon, size: 16) }
+                Text(notification.appName).fontWeight(.semibold).lineLimit(1)
+                if !notification.isRead {
+                    Circle().fill(Color.accentColor).frame(width: 5, height: 5)
+                        .accessibilityLabel("Unread")
+                }
+                Spacer(minLength: 4)
+                Text(Date(timeIntervalSince1970: Double(notification.postedAt) / 1000), style: .time)
+                    .monospacedDigit()
                 Button {
                     if let popupDismiss { popupDismiss() } else { onEvent(.dismiss(notification)) }
-                } label: { Image(systemName: "xmark") }.buttonStyle(.plain).help("Dismiss")
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(width: 26, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(popupDismiss == nil ? "Dismiss notification" : "Dismiss banner")
+                .accessibilityLabel(popupDismiss == nil ? "Dismiss notification" : "Dismiss banner")
             }
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
             HStack(alignment: .top) {
                 if notification.hasPreview && notification.media?.avatar != nil { NotificationImage(base64: notification.media?.avatar, size: 36) }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(notification.hasPreview ? notification.title : "Content hidden").font(.headline)
-                    if notification.hasPreview { Text(notification.body).textSelection(.enabled) }
+                    Text(notification.hasPreview ? notification.title : "Content hidden")
+                        .font(.system(size: 14, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if notification.hasPreview && !notification.body.isEmpty {
+                        Text(notification.body).font(.system(size: 12))
+                    }
                 }
+                .textSelection(.enabled)
             }
             if notification.hasPreview, let base64 = notification.media?.image, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
                 Image(nsImage: image).resizable().scaledToFit().frame(maxHeight: 180).clipShape(RoundedRectangle(cornerRadius: 8))
+                    .accessibilityLabel("Notification image")
             }
             if notification.isActive {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125))], alignment: .leading) {
-                    Button("Open on Android") { onEvent(.open(notification)) }.disabled(pending)
-                    ForEach(notification.actions, id: \.index) { action in
-                        Button(action.title) {
-                            if action.supportsReply { replyIndex = action.index } else { onEvent(.invoke(notification, action.index)) }
-                        }.disabled(pending)
+                if deviceConnected || !notification.actions.isEmpty || pending {
+                    HStack(spacing: 8) {
+                        if deviceConnected {
+                            Button("Open on Android") { onEvent(.open(notification)) }
+                                .disabled(pending)
+                        }
+                        if !notification.actions.isEmpty {
+                            Menu("Actions") {
+                                ForEach(notification.actions, id: \.index) { action in
+                                    Button(action.title) {
+                                        if action.supportsReply {
+                                            replyIndex = action.index
+                                            replyFocused = true
+                                        } else {
+                                            onEvent(.invoke(notification, action.index))
+                                        }
+                                    }
+                                    .disabled(notificationActionIsDisabled(
+                                        pending: pending,
+                                        deviceConnected: deviceConnected,
+                                        supportsReply: action.supportsReply
+                                    ))
+                                }
+                            }
+                        }
+                        if pending { ProgressView("Sending action").controlSize(.small) }
                     }
-                    if pending { ProgressView().controlSize(.small) }
-                }.buttonStyle(.bordered).controlSize(.small)
-                if let index = replyIndex {
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .padding(.top, 4)
+                }
+                if !deviceConnected {
+                    Text("Android device offline")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if let index = replyIndex, notification.actions.contains(where: { $0.index == index && $0.supportsReply }) {
                     HStack {
-                        TextField("Reply", text: $reply).textFieldStyle(.roundedBorder).onSubmit { sendReply(index) }
-                        Button("Send") { sendReply(index) }.disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pending)
+                        TextField("Reply", text: draft.text)
+                            .textFieldStyle(.roundedBorder)
+                            .focused($replyFocused)
+                            .onSubmit { sendReply(index) }
+                        Button("Send") { sendReply(index) }.disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || pending || !deviceConnected)
+                    }
+                    if let outcome = replyOutcome, outcome.attemptId == replyAttemptID,
+                       outcome.submittedText == reply.trimmingCharacters(in: .whitespacesAndNewlines),
+                       outcome.status != .sending, outcome.status != .socketWriteSucceeded,
+                       let message = outcome.message {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
-        }.padding(.vertical, 8)
+        }
+        .padding(.vertical, 8)
+        .accessibilityElement(children: .contain)
+        .onChange(of: replyOutcome?.status, initial: true) { _, _ in clearLocalReplyAfterSuccessfulWrite() }
+        .onChange(of: replyOutcome?.attemptId) { _, _ in clearLocalReplyAfterSuccessfulWrite() }
     }
     private func sendReply(_ index: Int32) {
-        guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !pending else { return }
-        onEvent(.reply(notification, index, reply))
-        reply = ""; replyIndex = nil
+        guard !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !pending, deviceConnected,
+              notification.actions.contains(where: { $0.index == index && $0.supportsReply }) else { return }
+        let attemptId = UUID().uuidString
+        replyAttemptID = attemptId
+        onEvent(.reply(notification, index, reply, attemptId))
     }
+    private func clearLocalReplyAfterSuccessfulWrite() {
+        guard drafts == nil, let attemptId = replyAttemptID,
+              let outcome = replyOutcome,
+              replyDraftShouldClear(text: reply, attemptId: attemptId, outcome: outcome) else { return }
+        draft.wrappedValue = NotificationDraft()
+    }
+}
+
+func replyDraftShouldClear(text: String, attemptId: String, outcome: NotificationReplyOutcome) -> Bool {
+    outcome.matchesSuccessfulDraft(attemptId: attemptId, text: text.trimmingCharacters(in: .whitespacesAndNewlines))
+}
+
+func notificationActionIsDisabled(pending: Bool, deviceConnected: Bool, supportsReply: Bool) -> Bool {
+    pending || (!supportsReply && !deviceConnected)
 }
 
 struct NotificationImage: View {
@@ -159,7 +491,7 @@ struct NotificationImage: View {
         Group {
             if let base64, let data = Data(base64Encoded: base64), let image = NSImage(data: data) {
                 Image(nsImage: image).resizable().scaledToFit()
-            } else { Image(systemName: "bell.fill").foregroundStyle(.secondary) }
+            } else { ReiconGlyph(.notification).foregroundStyle(.secondary) }
         }.frame(width: size, height: size).clipShape(RoundedRectangle(cornerRadius: size / 4)).accessibilityHidden(true)
     }
 }

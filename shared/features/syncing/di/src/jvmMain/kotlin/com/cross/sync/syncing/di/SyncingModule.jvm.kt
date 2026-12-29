@@ -1,5 +1,6 @@
 package com.cross.sync.syncing.di
 
+import com.cross.sync.setting.domain.SettingPreferencesStore
 import com.cross.sync.syncing.data.repository.SyncRepositoryImpl
 import com.cross.sync.syncing.domain.repository.ClipboardServer
 import com.cross.sync.syncing.domain.repository.SyncRepository
@@ -27,12 +28,15 @@ actual val platformSyncingModule: Module
         singleOf(::AesGcmCryptoEngine) bind CryptoEngine::class
         singleOf(::JvmServerTokens) bind ServerTokens::class
         singleOf(::JvmServerNetworkInfo) bind ServerNetworkInfo::class
-        single<ClipboardServer> { LocalServer(get(), get(), get(), get(), get(), get(), settings = get()) }
+        single<ClipboardServer> {
+            val preferences = get<SettingPreferencesStore>()
+            LocalServer(get(), get(), get(), get(), get(), get(), settings = get(), syncedCategories = { preferences.getSyncedCategoryIds() })
+        }
         singleOf(::SyncRepositoryImpl) bind SyncRepository::class
         singleOf(::AddDeviceUseCase)
         singleOf(::DeleteDeviceUseCase)
         singleOf(::ObserveDevicesUseCase)
         singleOf(::ObservePairingUseCase)
-        singleOf(::StartSyncUseCase)
+        single { StartSyncUseCase(get(), get(), get(), get(), get(), get()) }
         singleOf(::SendNotificationActionUseCase)
     }

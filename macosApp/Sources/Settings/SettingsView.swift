@@ -2,57 +2,39 @@ import SwiftUI
 import CoreImage.CIFilterBuiltins
 @preconcurrency import CrossSyncShared
 
-struct SettingsWindow: View {
-    let environment: AppEnvironment
-    @State private var store: SettingsStore?
-    var body: some View {
-        Group {
-            if let store { SettingsView(state: store.state, onEvent: store.send) }
-            else { ProgressView() }
-        }
-        .navigationTitle("CrossSync Settings")
-        .frame(minWidth: 520, idealWidth: 620, minHeight: 520, idealHeight: 760)
-        .preferredColorScheme(environment.appearance)
-        .onAppear { if store == nil { store = SettingsStore(runtime: environment.runtime) } }
-        .onDisappear { store?.close(); store = nil }
-    }
-}
-
 struct SettingsView: View {
     let state: SettingState
     let onEvent: (SettingsEvent) -> Void
+    var isCategorySynced: (Int64) -> Bool = { _ in true }
+    let onOpenDevices: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     @State private var name = ""
+    @State private var categorySyncChoices: [Int64: Bool] = [:]
     @State private var editedCategory: Int64?
     @State private var editingCategory = false
-    @State private var pairing = false
     @State private var choosingApplications = false
+    @State private var notificationPackage = ""
     @State private var permissionMessage: String?
     @State private var notificationPermission = false
     @State private var deletedCategoryID: Int64?
-    @State private var unpairedDevice: DeviceData?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Settings").font(.title2.weight(.semibold))
-                Text("Clipboard, notifications and connected devices.").font(.callout).foregroundStyle(.secondary)
-            }.padding(.horizontal, 28).padding(.top, 24).padding(.bottom, 8)
-            Form {
-                general
-                clipboard
-                quickAccess
-                notifications
-                categories
-                applications
-                devices
-            }.formStyle(.grouped)
-        }.frame(maxWidth: 720, maxHeight: .infinity, alignment: .topLeading)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .sheet(isPresented: $pairing, onDismiss: { onEvent(.cancelPairing) }) {
-            PairingView(state: state, close: { pairing = false })
-                .frame(width: 420, height: 500)
+        Form {
+            general
+            categories
+            applications
+            connections
+            clipboard
+            quickAccess
+            notifications
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .frame(maxWidth: 720, maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .sheet(isPresented: $choosingApplications) {
             ExcludedApplicationsView(state: state, onEvent: onEvent, close: { choosingApplications = false })
                 .frame(width: 520, height: 500)
@@ -69,12 +51,6 @@ struct SettingsView: View {
                 deletedCategoryID = nil
             }
         }
-        .confirmationDialog("Unpair device?", isPresented: Binding(get: { unpairedDevice != nil }, set: { if !$0 { unpairedDevice = nil } })) {
-            Button("Unpair", role: .destructive) {
-                if let unpairedDevice { onEvent(.unpair(unpairedDevice.id)) }
-                unpairedDevice = nil
-            }
-        } message: { Text("Pair the device again to resume synchronization.") }
         .alert("System Permissions", isPresented: Binding(get: { permissionMessage != nil }, set: { if !$0 { permissionMessage = nil } })) {
             Button("Open System Settings") {
                 onEvent(.openPermissions(notificationPermission))
@@ -89,24 +65,53 @@ struct SettingsView: View {
                 Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.red)
                 Button("Open Login Items") { onEvent(.openLoginItems) }
             }
+            Toggle("Pause automatic synchronization", isOn: Binding(get: { state.automaticSyncPaused }, set: { onEvent(.syncPaused($0)) }))
             Toggle("Launch at login", isOn: Binding(get: { state.launchAtSystemStartup }, set: { onEvent(.autoStart($0)) }))
-            Picker("Appearance", selection: Binding(get: { state.themeMode.name }, set: { onEvent(.theme($0)) })) {
-                Text("System").tag("SYSTEM")
-                Text("Light").tag("LIGHT")
-                Text("Dark").tag("DARK")
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Appearance")
+                    .font(.system(size: 14, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                HStack(spacing: 6) {
+                    appearanceButton("System", value: "SYSTEM")
+                    appearanceButton("Light", value: "LIGHT")
+                    appearanceButton("Dark", value: "DARK")
+                }
             }
+            .padding(.vertical, 4)
         }
+    }
+
+    private func appearanceButton(_ title: LocalizedStringKey, value: String) -> some View {
+        let selected = state.themeMode.name == value
+        let palette = WorkspacePalette(scheme, contrast)
+        let shape = RoundedRectangle(cornerRadius: WorkspaceLayout.radius)
+        return Button {
+            onEvent(.theme(value))
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 34)
+                .background(selected ? palette.control : .clear, in: shape)
+                .overlay {
+                    shape.strokeBorder(selected ? palette.text : palette.rule).allowsHitTesting(false)
+                }
+                .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .animation(reduceMotion ? nil : WorkspaceLayout.motion, value: selected)
     }
 
     private var clipboard: some View {
         Section("Clipboard") {
+            Toggle("Synchronize clipboard images", isOn: Binding(get: { state.clipboardImagesEnabled }, set: { onEvent(.clipboardImages($0)) }))
             Picker("Keep clipboard history", selection: Binding(get: { Int(state.clipboardAutoClearTimeoutDays) }, set: { onEvent(.retention(Int32($0))) })) {
                 ForEach([1, 3, 7, 15, 30], id: \.self) { Text("\($0) days").tag($0) }
             }
         }
     }
 
-    private var notifications: some View {
+    @ViewBuilder private var notifications: some View {
         Section("Notifications") {
             Picker("Keep notification history", selection: Binding(get: { Int(state.notificationHistoryRetentionDays) }, set: { onEvent(.notificationRetention(Int32($0))) })) {
                 ForEach([1, 3, 7, 15, 30], id: \.self) { Text("\($0) days").tag($0) }
@@ -117,9 +122,30 @@ struct SettingsView: View {
                 Text("CrossSync popup").tag("POPUP")
                 Text("Both").tag("BOTH")
             }
+        }
+        Section("Application rules") {
+            ForEach(state.notificationRules.keys.sorted(), id: \.self) { id in
+                Picker(id, selection: Binding(
+                    get: { state.notificationRules[id]?.name ?? "BANNER_AND_HISTORY" },
+                    set: { onEvent(.notificationRule(id, $0)) }
+                )) {
+                    Text("Banner and history").tag("BANNER_AND_HISTORY")
+                    Text("History only").tag("HISTORY_ONLY")
+                    Text("Off").tag("OFF")
+                }
+            }
+            TextField("Android application package", text: $notificationPackage)
+            Button("Add application rule") {
+                let id = notificationPackage.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !id.isEmpty { onEvent(.notificationRule(id, "HISTORY_ONLY")); notificationPackage = "" }
+            }.disabled(notificationPackage.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        Section("System notifications") {
             Button("Enable system notifications") {
                 onEvent(.requestNotifications { notificationPermission = true; permissionMessage = $0 })
             }
+            Text("Allow notifications in macOS System Settings to receive system banners.")
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -152,15 +178,27 @@ struct SettingsView: View {
                 Text("No categories yet. Add one to organize your clipboard history.").foregroundStyle(.secondary)
             }
             ForEach(state.categories, id: \.id) { category in
-                HStack {
-                    Label(category.name, systemImage: "folder")
-                    Spacer()
-                    Button("Rename") { editedCategory = category.id; name = category.name; editingCategory = true }
-                    Button(role: .destructive) { deletedCategoryID = category.id } label: { Image(systemName: "trash") }
-                        .help("Delete category").accessibilityLabel("Delete category \(category.name)")
+                VStack(alignment: .leading) {
+                    HStack {
+                        Text(category.name)
+                        Spacer()
+                        Button("Rename") { editedCategory = category.id; name = category.name; editingCategory = true }
+                        Button(role: .destructive) { deletedCategoryID = category.id } label: { ReiconGlyph(.trash) }
+                            .help("Delete category").accessibilityLabel("Delete category \(category.name)")
+                    }
+                    Toggle("Synchronize with Android", isOn: Binding(
+                        get: { categorySyncChoices[category.id] ?? isCategorySynced(category.id) },
+                        set: {
+                            categorySyncChoices[category.id] = $0
+                            onEvent(.categorySync(category.id, $0))
+                        }
+                    ))
+                    .accessibilityLabel("Synchronize \(category.name) with Android")
                 }
             }
-            Button { editedCategory = nil; name = ""; editingCategory = true } label: { Label("Add Category", systemImage: "plus") }
+            Button { editedCategory = nil; name = ""; editingCategory = true } label: {
+                Label { Text("Add Category") } icon: { ReiconGlyph(.add) }
+            }
         } header: { Text("Categories") } footer: {
             Text("Move items to a category from clipboard history using drag and drop or the context menu.")
         }
@@ -175,20 +213,21 @@ struct SettingsView: View {
         }
     }
 
-    private var devices: some View {
-        Section {
-            if state.devices.isEmpty {
-                Text("No paired devices. Pair your Android device to start syncing.").foregroundStyle(.secondary)
-            }
-            ForEach(state.devices, id: \.id) { device in
-                HStack {
-                    Label(device.name, systemImage: "iphone")
+    private var connections: some View {
+        Section("Connections") {
+            Button(action: onOpenDevices) {
+                HStack(spacing: 10) {
+                    ReiconGlyph(.mobile, size: 20)
+                    Text("Devices")
                     Spacer()
-                    Button("Unpair", role: .destructive) { unpairedDevice = device }
+                    Text(state.devices.isEmpty ? "No devices paired" : "\(state.devices.count) paired")
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }
+                .contentShape(Rectangle())
             }
-            Button { onEvent(.pair); pairing = true } label: { Label("Pair Android Device", systemImage: "plus") }
-        } header: { Text("Devices") } footer: { Text("Connect both devices to the same local network.") }
+            .buttonStyle(.plain)
+        }
     }
 
     private func saveCategory() {
@@ -197,6 +236,105 @@ struct SettingsView: View {
         if let id = editedCategory { onEvent(.renameCategory(id, value)) } else { onEvent(.addCategory(value)) }
         name = ""; editedCategory = nil
     }
+}
+
+struct DevicesPage: View {
+    let state: SettingState
+    let connectedDeviceIDs: Set<String>
+    let onEvent: (SettingsEvent) -> Void
+    let onOpenScreen: (String) -> Void
+    let onPair: () -> Void
+    @State private var unpairedDevice: DeviceData?
+
+    var body: some View {
+        Group {
+            if state.devices.isEmpty {
+                NativeEmptyState("Pair your Android device", icon: .mobile,
+                    message: "Connect both devices to the same network and scan the pairing code in CrossSync on Android."
+                ) {
+                    pairButton
+                }
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(state.devices, id: \.id) { device in
+                            deviceRow(device)
+                        }
+                    }
+                    .padding(.horizontal, WorkspaceLayout.inset)
+                    .padding(.bottom, WorkspaceLayout.inset)
+                }
+            }
+        }
+        .confirmationDialog("Unpair device?", isPresented: Binding(
+            get: { unpairedDevice != nil }, set: { if !$0 { unpairedDevice = nil } }
+        )) {
+            Button("Unpair", role: .destructive) {
+                if let unpairedDevice { onEvent(.unpair(unpairedDevice.id)) }
+                unpairedDevice = nil
+            }
+        } message: {
+            Text("Pair the device again to resume synchronization.")
+        }
+    }
+
+    private func deviceRow(_ device: DeviceData) -> some View {
+        let connected = connectedDeviceIDs.contains(device.id)
+        return NativeListRow {
+            HStack(spacing: 10) {
+                ReiconGlyph(.mobile, size: 24)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(device.name).font(.system(size: 14, weight: .semibold)).lineLimit(1).help(device.name)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(connected ? Color.green : Color.secondary)
+                            .frame(width: 6, height: 6)
+                            .accessibilityHidden(true)
+                        Text(connected ? "Connected" : "Offline")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button { onOpenScreen(device.id) } label: {
+                    Text("View Screen").workspaceActionLabel(compact: true)
+                }
+                .workspaceGlassButton(compact: true)
+                .disabled(!connected)
+                .accessibilityLabel("View \(device.name) screen")
+                Button {
+                    FileTransferService.shared.preferredDeviceID = device.id
+                    NotificationCenter.default.post(name: .openFileTransfer, object: nil)
+                } label: {
+                    Text("Send Files").workspaceActionLabel(compact: true)
+                }
+                .workspaceGlassButton(compact: true)
+                .disabled(!connected)
+                .accessibilityLabel("Send files to \(device.name)")
+                Menu {
+                    Button("Unpair", role: .destructive) { unpairedDevice = device }
+                } label: {
+                    WorkspaceIconLabel(icon: .more, label: "Device actions", compact: true)
+                }
+                .menuStyle(.button)
+                .menuIndicator(.hidden)
+                .workspaceGlassButton(compact: true)
+                .fixedSize()
+                .accessibilityLabel("Actions for \(device.name)")
+                .help("Device actions")
+            }
+            .padding(12)
+        }
+    }
+
+    private var pairButton: some View {
+        Button(action: onPair) {
+            Label { Text("Pair Android Device") } icon: { ReiconGlyph(.add) }
+                .workspaceActionLabel()
+        }
+        .workspaceGlassButton(prominent: true)
+    }
+
 }
 
 private struct ExcludedApplicationsView: View {
@@ -237,24 +375,34 @@ private struct ExcludedApplicationsView: View {
     }
 }
 
-private struct PairingView: View {
+struct PairingView: View {
     let state: SettingState
+    let retry: () -> Void
     let close: () -> Void
     var body: some View {
         VStack(spacing: 20) {
-            Text("Pair Android Device").font(.title2.weight(.semibold))
+            Text("Pair Android Device").font(.title2.weight(.semibold)).accessibilityAddTraits(.isHeader)
             if let error = (state.pairingState as? PairingStateError)?.message {
                 ContentUnavailableView("Unable to pair", systemImage: "exclamationmark.triangle", description: Text(error))
+                Text("Connect both devices to the same Wi-Fi network. If macOS blocked discovery, allow CrossSync in System Settings → Privacy & Security → Local Network.")
+                    .font(.callout).foregroundStyle(.secondary)
+                Button("Try Again", action: retry)
             } else if (state.pairingState is PairingStateConnected) {
-                ContentUnavailableView("Device connected", systemImage: "checkmark.circle", description: Text("Your device is ready to sync with this Mac."))
+                ContentUnavailableView(
+                    "Device connected",
+                    systemImage: "checkmark.circle",
+                    description: Text("Copy a short message on Android, then open Clipboard on this Mac to see it arrive."),
+                )
             } else if let code = (state.pairingState as? PairingStateQrCodeGenerated)?.qrCode, let image = qrImage(code) {
                 // QR codes must retain a white quiet zone in both system appearances.
                 Image(nsImage: image).interpolation(.none).resizable().scaledToFit()
                     .frame(width: 220, height: 220).padding(12).background(.white)
                     .accessibilityLabel("Pairing QR code")
+                    .accessibilityHint("Scan this code in CrossSync on Android")
                 VStack(alignment: .leading, spacing: 8) {
                     Label("Connect both devices to the same network.", systemImage: "wifi")
                     Label("Open CrossSync on Android and scan this code.", systemImage: "qrcode.viewfinder")
+                    Text("If scanning is blocked, allow Camera for CrossSync in Android settings. Allow local network access if Android asks for it.")
                 }.font(.callout).foregroundStyle(.secondary)
             } else {
                 ProgressView("Preparing pairing…").frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -262,9 +410,15 @@ private struct PairingView: View {
             Spacer(minLength: 0)
             HStack {
                 Spacer()
-                Button((state.pairingState is PairingStateConnected) ? "Done" : "Cancel", action: close).keyboardShortcut(.cancelAction)
+                if state.pairingState is PairingStateConnected {
+                    Button("Done", action: close).keyboardShortcut(.defaultAction)
+                } else {
+                    Button("Cancel", role: .cancel, action: close).keyboardShortcut(.cancelAction)
+                }
             }
-        }.padding(24)
+        }
+        .padding(24)
+        .onExitCommand(perform: close)
     }
     private func qrImage(_ string: String) -> NSImage? {
         let filter = CIFilter.qrCodeGenerator(); filter.message = Data(string.utf8)

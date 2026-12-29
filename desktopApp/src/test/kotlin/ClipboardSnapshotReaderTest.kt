@@ -41,4 +41,21 @@ class ClipboardSnapshotReaderTest {
         assertNull(reader.read { null })
         assertEquals(image, reader.read { image })
     }
+
+    @Test
+    fun snapshotCarriesOnlyARevisionThatStayedStableDuringRead() {
+        var revision = 10L
+        val reader = ClipboardSnapshotReader { revision }
+
+        assertEquals(10L, reader.readWithRevision { image }.revision)
+        revision = 11L
+        assertEquals(11L, reader.readWithRevision { image }.revision)
+        revision = 12L
+        val raced = reader.readWithRevision {
+            revision = 13L
+            image
+        }
+        assertNull(raced.revision)
+        assertEquals(13L, reader.readWithRevision { image }.revision)
+    }
 }

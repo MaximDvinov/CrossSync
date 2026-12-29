@@ -3,8 +3,9 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-val appVersion = providers.gradleProperty("appVersion").orElse("1.5.1").get()
-val appVersionCode = providers.gradleProperty("appVersionCode").orElse("1").get().toInt()
+val appVersion = providers.gradleProperty("appVersion").orElse("2.0.0").get()
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("20000").get().toInt()
+val releaseStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
 
 android {
     namespace = "com.cross.sync"
@@ -18,6 +19,18 @@ android {
         versionCode = appVersionCode
         versionName = appVersion
     }
+
+    if (releaseStoreFile != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseStoreFile)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").orNull
+            }
+        }
+        buildTypes.getByName("release").signingConfig = signingConfigs.getByName("release")
+    }
 }
 
 kotlin {
@@ -29,6 +42,7 @@ dependencies {
     implementation(libs.ui)
     implementation(libs.ui.tooling)
     implementation(libs.ui.tooling.preview)
+    implementation(libs.material3)
     implementation(libs.foundation)
     implementation(libs.runtime)
     implementation(libs.koin.core)
@@ -38,6 +52,7 @@ dependencies {
     implementation(projects.shared.features.client)
     implementation(projects.shared.features.clipboard.data)
     implementation(projects.shared.features.clipboard.domain)
+    implementation(projects.shared.features.syncing.network)
     implementation(projects.shared.features.syncing.data)
     implementation(projects.shared.features.syncing.domain)
     implementation(projects.shared.features.notifications.data)

@@ -138,7 +138,7 @@ fun ConnectionScreen(
                 ) {
                     Column {
                         BasicText(
-                            text = "Ошибка подключения",
+                            text = "Connection Error",
                             style = AppTheme.typography.semiBold16.copy(color = AppTheme.colors.primary)
                         )
                         BasicText(
@@ -162,14 +162,14 @@ fun ConnectionScreen(
 
 private fun connectionStatusText(state: ClientConnectState): Pair<String, Boolean> {
     return when (state) {
-        ClientConnectState.Idle -> "Отсканируйте QR-код с Mac для подключения" to false
-        ClientConnectState.Connecting -> "Подключение к серверу..." to false
-        ClientConnectState.Connected -> "Устройство успешно подключено к Mac" to false
+        ClientConnectState.Idle -> "Scan the QR code on your Mac to connect" to false
+        ClientConnectState.Connecting -> "Connecting to your Mac…" to false
+        ClientConnectState.Connected -> "Connected to your Mac" to false
         is ClientConnectState.Disconnected -> {
-            val reason = state.cause?.message ?: "Не удалось подключиться к серверу"
-            "Ошибка подключения: $reason" to true
+            val reason = state.cause?.message ?: "Could not connect to your Mac"
+            "Connection Error: $reason" to true
         }
 
-        is ClientConnectState.Error -> "Ошибка подключения: ${state.message}" to true
+        is ClientConnectState.Error -> "Connection Error: ${state.message}" to true
     }
 }

@@ -18,6 +18,7 @@ internal class NativeCryptoEngine(private val crypto: CryptoOperations) : Crypto
     override fun decrypt(cipherText: String, secretKey: String): Result<String> = runCatching {
         crypto.open(cipherText, secretKey) ?: error("Cannot decrypt sync data")
     }
+    override fun hmac(message: String, secretKey: String) = crypto.hmac(message, secretKey)
 }
 
 internal class NativeTokens(private val crypto: CryptoOperations, settings: Settings) : ServerTokens {

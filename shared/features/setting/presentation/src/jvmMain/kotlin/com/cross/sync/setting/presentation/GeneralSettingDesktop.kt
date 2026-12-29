@@ -6,14 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.cross.sync.theme.AppTheme
 import com.cross.sync.theme.AppThemeMode
@@ -55,14 +59,47 @@ internal fun GeneralSettingDesktop(
                 )
             }
 
-            SettingGeneralItem(
-                title = "Appearance",
-                description = "Choose whether CrossSync follows the system, stays light, or stays dark.",
-                trailingText = state.themeMode.label,
-                onTrailingClick = {
-                    onSetThemeMode(state.themeMode.next())
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                SettingGeneralItem(
+                    title = "Appearance",
+                    description = "Choose how CrossSync looks."
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().selectableGroup(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    AppThemeMode.entries.forEach { mode ->
+                        val selected = state.themeMode == mode
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .background(
+                                    if (selected) AppTheme.colors.surfaceVariant else AppTheme.colors.surface,
+                                    AppTheme.shapes.round10,
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) AppTheme.colors.primary else AppTheme.colors.outline,
+                                    AppTheme.shapes.round10,
+                                )
+                                .selectable(
+                                    selected = selected,
+                                    role = Role.RadioButton,
+                                    onClick = { onSetThemeMode(mode) },
+                                )
+                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            BasicText(
+                                text = mode.label,
+                                style = AppTheme.typography.semiBold12.copy(
+                                    color = AppTheme.colors.onSurface,
+                                ),
+                            )
+                        }
+                    }
                 }
-            )
+            }
 
             SettingGeneralItem(
                 title = "Clipboard Data Auto-Clear Timeout",

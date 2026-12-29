@@ -32,6 +32,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,7 +51,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
-import androidx.compose.ui.window.WindowPosition
 import androidx.compose.ui.window.rememberWindowState
 import com.cross.sync.notifications.domain.entity.SyncedNotification
 import com.cross.sync.components.rememberScreenViewModel
@@ -59,6 +59,7 @@ import com.cross.sync.notifications.presentation.NotificationPopupCard
 import com.cross.sync.theme.AppTheme
 import java.awt.Dimension
 import java.awt.GraphicsEnvironment
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.delay
 import notifications.MacOsPopupBridge
 
@@ -75,6 +76,7 @@ fun ApplicationScope.MacOsNotificationPopup(
     var displayedNotifications by remember { mutableStateOf(notifications) }
     val visibility = remember { MutableTransitionState(false) }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
+    val hasNotifications = rememberUpdatedState(notifications.isNotEmpty())
     var anchorFraction by remember { mutableFloatStateOf(0.5f) }
     val screenBounds = remember {
         runCatching {
@@ -92,13 +94,38 @@ fun ApplicationScope.MacOsNotificationPopup(
         ?: PopupMaxHeight
     val listMaxHeight = (maxHeight - PopupChromeHeight).coerceAtLeast(0.dp)
     val windowState = rememberWindowState(width = width, height = PopupMinHeight)
+    var popupHeight by remember { mutableStateOf(PopupMinHeight) }
     var nativeWindow by remember { mutableStateOf<java.awt.Window?>(null) }
+    var anchorAvailable by remember { mutableStateOf(false) }
+    var placementRequest by remember { mutableIntStateOf(0) }
     var interactedNotificationVersions by remember {
         mutableStateOf<Set<PopupNotificationVersion>>(emptySet())
     }
     val hoverInteractionSource = remember { MutableInteractionSource() }
     val hovered by hoverInteractionSource.collectIsHoveredAsState()
     val scrollState = rememberScrollState()
+
+    fun requestPlacement(targetWindow: java.awt.Window) {
+        placementRequest += 1
+        val request = placementRequest
+        val targetWindowReference = WeakReference(targetWindow)
+        MacOsPopupBridge.positionBelowStatusItem(
+            width = targetWindow.width.toDouble(),
+            height = targetWindow.height.toDouble(),
+            onPositioned = { result ->
+                val currentWindow = targetWindowReference.get()
+                if (request == placementRequest && currentWindow != null && nativeWindow === currentWindow) {
+                    result?.let { currentWindow.location = it.location }
+                    anchorAvailable = result != null
+                    if (result != null) anchorFraction = result.anchorFraction
+                    visibility.targetState = result != null && hasNotifications.value
+                }
+            }
+        )
+    }
+    val requestPlacementLatest by rememberUpdatedState<(java.awt.Window) -> Unit> { targetWindow ->
+        requestPlacement(targetWindow)
+    }
 
     LaunchedEffect(notifications) {
         if (notifications.isNotEmpty()) {
@@ -134,10 +161,19 @@ fun ApplicationScope.MacOsNotificationPopup(
 
     if (displayedNotifications.isEmpty()) return
 
+    DisposableEffect(nativeWindow) {
+        if (nativeWindow != null) {
+            MacOsPopupBridge.observeDisplayChanges {
+                nativeWindow?.let(requestPlacementLatest)
+            }
+        }
+        onDispose { MacOsPopupBridge.stopObservingDisplayChanges() }
+    }
+
     Window(
         onCloseRequest = onDismissAll,
         state = windowState,
-        visible = displayedNotifications.isNotEmpty(),
+        visible = displayedNotifications.isNotEmpty() && anchorAvailable,
         alwaysOnTop = true,
         undecorated = true,
         transparent = true,
@@ -167,6 +203,7 @@ fun ApplicationScope.MacOsNotificationPopup(
         )
         LaunchedEffect(width, height) {
             windowState.size = DpSize(width, height)
+            popupHeight = height
         }
 
         val transition = rememberTransition(visibility, label = "Notification popup visibility")
@@ -270,17 +307,13 @@ fun ApplicationScope.MacOsNotificationPopup(
         }
     }
 
-    LaunchedEffect(notifications.isNotEmpty(), nativeWindow, width) {
+    LaunchedEffect(notifications.map(SyncedNotification::popupVersion), nativeWindow, width, popupHeight) {
         nativeWindow?.let { awtWindow ->
             // The nonactivating panel mode is restored after a previous reply made it key.
             MacOsPopupBridge.preparePassive(awtWindow)
             if (notifications.isNotEmpty()) {
-                // Choose an anchor only when opening, not on every list update.
-                if (!visibility.currentState && visibility.isIdle) {
-                    anchorFraction = MacOsPopupBridge.positionBelowStatusItem(awtWindow)
-                    windowState.position = WindowPosition(awtWindow.x.dp, awtWindow.y.dp)
-                }
-                visibility.targetState = true
+                // Recalculate when content width or height changes as well as when opening.
+                requestPlacement(awtWindow)
             }
         }
     }

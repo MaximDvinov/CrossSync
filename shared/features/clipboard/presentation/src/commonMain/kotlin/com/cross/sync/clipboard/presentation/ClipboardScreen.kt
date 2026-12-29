@@ -23,6 +23,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,9 +44,10 @@ import com.cross.sync.components.dragAndDrop.DragAndDropState
 import com.cross.sync.components.dragAndDrop.draggableComponent
 import com.cross.sync.components.dragAndDrop.dropTarget
 import com.cross.sync.components.dragAndDrop.rememberDragAndDropState
-import com.cross.sync.theme.AppTheme
-import kotlinx.coroutines.delay
 import com.cross.sync.components.rememberScreenViewModel
+import com.cross.sync.theme.AppTheme
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.delay
 import kotlin.uuid.ExperimentalUuidApi
 
 @Suppress("NonSkippableComposable")
@@ -129,6 +132,8 @@ fun ClipboardScreen(
                         onDelete = viewModel::deleteCopiedData,
                         currentCopiedData = state.currentCopiedData,
                         dragAndDropState = dragAndDropState,
+                        hasMoreCopiedData = state.hasMoreCopiedData,
+                        onLoadMore = viewModel::loadMoreCopiedData,
                         maxVisibleItems = maxVisibleItems,
                         contentHorizontalPadding = contentHorizontalPadding,
                         bottomPadding = listBottomPadding
@@ -237,6 +242,8 @@ fun CopiedDataList(
     onDelete: (CopiedDataStable) -> Unit,
     currentCopiedData: CopiedDataStable?,
     dragAndDropState: DragAndDropState<CopiedDataStable>,
+    hasMoreCopiedData: Boolean,
+    onLoadMore: () -> Unit,
     maxVisibleItems: Int? = null,
     contentHorizontalPadding: Dp,
     bottomPadding: Dp,
@@ -246,6 +253,25 @@ fun CopiedDataList(
         copiedDataList.take(maxVisibleItems)
     } else {
         copiedDataList
+    }
+    val latestOnLoadMore by rememberUpdatedState(onLoadMore)
+
+    LaunchedEffect(
+        listState,
+        displayedCopiedDataList.size,
+        hasMoreCopiedData,
+        maxVisibleItems,
+        currentCategory,
+    ) {
+        val paginationEnabled = maxVisibleItems == null || maxVisibleItems <= 0
+        if (!paginationEnabled || !hasMoreCopiedData || displayedCopiedDataList.isEmpty()) return@LaunchedEffect
+
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }
+            .collect { lastVisibleItemIndex ->
+                if (lastVisibleItemIndex >= displayedCopiedDataList.size - 10) {
+                    latestOnLoadMore()
+                }
+            }
     }
 
     LaunchedEffect(currentCopiedData) {

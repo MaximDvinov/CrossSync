@@ -10,4 +10,6 @@ interface CryptoEngine {
     // Дешифрует из Base64 (при получении)
     // Выбрасывает исключение, если ключ не подходит
     fun decrypt(cipherText: String, secretKey: String): Result<String>
+
+    fun hmac(message: String, secretKey: String): String
 }

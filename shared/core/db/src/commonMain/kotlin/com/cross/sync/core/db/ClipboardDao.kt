@@ -22,6 +22,72 @@ interface ClipboardDao {
     @Query("SELECT * FROM copied_data ORDER BY dateTime DESC")
     fun getAllCopiedDataFlow(): Flow<List<CopiedDataEntity>>
 
+    @Query("SELECT * FROM copied_data ORDER BY dateTime DESC, copiedDataId DESC LIMIT :limit OFFSET :offset")
+    fun getCopiedDataPageFlow(limit: Int, offset: Int): Flow<List<CopiedDataEntity>>
+
+    @Query("SELECT * FROM copied_data ORDER BY dateTime DESC, copiedDataId DESC LIMIT :limit OFFSET :offset")
+    suspend fun getCopiedDataPage(limit: Int, offset: Int): List<CopiedDataEntity>
+
+    @Query(
+        """
+        SELECT cd.* FROM copied_data cd
+        LEFT JOIN applications app ON app.id = cd.applicationId
+        WHERE (
+            cd.content LIKE :query ESCAPE '\'
+            OR COALESCE(cd.plainText, '') LIKE :query ESCAPE '\'
+            OR COALESCE(cd.filePaths, '') LIKE :query ESCAPE '\'
+            OR COALESCE(app.name, cd.applicationId, '') LIKE :query ESCAPE '\'
+        )
+        AND (:categoryId IS NULL OR EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId AND c.categoryId = :categoryId
+        ))
+        AND (:uncategorized = 0 OR NOT EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId
+        ))
+        ORDER BY cd.dateTime DESC, cd.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun searchCopiedDataPageFlow(
+        query: String,
+        categoryId: Long?,
+        uncategorized: Boolean,
+        limit: Int,
+        offset: Int,
+    ): Flow<List<CopiedDataEntity>>
+
+    @Query(
+        """
+        SELECT cd.* FROM copied_data cd
+        LEFT JOIN applications app ON app.id = cd.applicationId
+        WHERE (
+            cd.content LIKE :query ESCAPE '\'
+            OR COALESCE(cd.plainText, '') LIKE :query ESCAPE '\'
+            OR COALESCE(cd.filePaths, '') LIKE :query ESCAPE '\'
+            OR COALESCE(app.name, cd.applicationId, '') LIKE :query ESCAPE '\'
+        )
+        AND (:categoryId IS NULL OR EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId AND c.categoryId = :categoryId
+        ))
+        AND (:uncategorized = 0 OR NOT EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId
+        ))
+        ORDER BY cd.dateTime DESC, cd.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun searchCopiedDataPage(
+        query: String,
+        categoryId: Long?,
+        uncategorized: Boolean,
+        limit: Int,
+        offset: Int,
+    ): List<CopiedDataEntity>
+
     @Query(
         """
         SELECT * FROM copied_data cd
@@ -34,8 +100,37 @@ interface ClipboardDao {
     )
     fun getUncategorizedCopiedDataFlow(): Flow<List<CopiedDataEntity>>
 
+    @Query(
+        """
+        SELECT cd.* FROM copied_data cd
+        WHERE NOT EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId
+        )
+        ORDER BY cd.dateTime DESC, cd.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    fun getUncategorizedCopiedDataPageFlow(limit: Int, offset: Int): Flow<List<CopiedDataEntity>>
+
+    @Query(
+        """
+        SELECT cd.* FROM copied_data cd
+        WHERE NOT EXISTS (
+            SELECT 1 FROM CategoryCopiedDataCrossRef c
+            WHERE c.copiedDataId = cd.copiedDataId
+        )
+        ORDER BY cd.dateTime DESC, cd.copiedDataId DESC
+        LIMIT :limit OFFSET :offset
+        """
+    )
+    suspend fun getUncategorizedCopiedDataPage(limit: Int, offset: Int): List<CopiedDataEntity>
+
     @Query("SELECT * FROM copied_data ORDER BY dateTime DESC")
     suspend fun getAllCopiedData(): List<CopiedDataEntity>
+
+    @Query("SELECT copiedDataId FROM copied_data")
+    suspend fun getAllCopiedDataIds(): List<Long>
 
     @Query("DELETE FROM copied_data WHERE copiedDataId = :id")
     suspend fun deleteRow(id: Long)

@@ -78,7 +78,11 @@ private fun crossSyncApplication() = application {
         val globalHotkeyManager = koinInject<GlobalHotkeyManager>()
         val observeNotificationsUseCase = koinInject<ObserveNotificationsUseCase>()
         var liveUpdateNotification by remember { mutableStateOf<SyncedNotification?>(null) }
-        var generalWindowShowed by remember { mutableStateOf<GeneralWindowState?>(null) }
+        var generalWindowShowed by remember {
+            mutableStateOf<GeneralWindowState?>(
+                GeneralWindowState.GENERAL.takeIf { System.getenv("CROSSSYNC_SHOW_WINDOW") == "1" },
+            )
+        }
         var selectedHomeTab by remember { mutableStateOf(HomeTab.CLIPBOARD) }
         var popupNotifications by remember { mutableStateOf<List<SyncedNotification>>(emptyList()) }
         val notificationBannerCoordinator = remember {
@@ -99,6 +103,7 @@ private fun crossSyncApplication() = application {
                 delivery = {
                     settingPreferencesStore.getGeneralSettings().desktopNotificationDelivery
                 },
+                rule = settingPreferencesStore::getNotificationRule,
                 system = { MacOsSystemNotificationCenter().publish(it) },
                 liveUpdate = { liveUpdateNotification = it },
             )

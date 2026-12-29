@@ -1,4 +1,4 @@
-@file:OptIn(ExperimentalUuidApi::class)
+@file:OptIn(ExperimentalUuidApi::class, kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 
 package com.cross.sync.clipboard.presentation
 
@@ -19,11 +19,11 @@ import com.cross.sync.clipboard.domain.usecase.ObserveUncategorizedCopiedDataUse
 import com.cross.sync.clipboard.presentation.model.CategoryStable
 import com.cross.sync.clipboard.presentation.model.CopiedDataStable
 import com.cross.sync.clipboard.presentation.model.toStable
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -36,6 +36,9 @@ data class ClipboardState(
     val currentCopiedData: CopiedDataStable? = null,
     val categories: List<CategoryStable> = listOf(),
     val selectedCategory: CategoryStable? = null,
+    val hasMoreCopiedData: Boolean = false,
+    val historyQuery: String = "",
+    val isHistoryLoading: Boolean = false,
 )
 
 class ClipboardViewModel(
@@ -66,21 +69,48 @@ class ClipboardViewModel(
             initialValue = listOf()
         )
 
-    private val _state: MutableStateFlow<ClipboardState> = MutableStateFlow(ClipboardState())
+    private val _state = MutableStateFlow(ClipboardState(isHistoryLoading = true))
     val state = _state.asStateFlow()
 
-    private var observeDataJob: Job? = null
+    private data class HistoryRequest(
+        val categoryId: Long? = null,
+        val query: String = "",
+        val limit: Int = COPIED_DATA_PAGE_SIZE,
+        val revision: Int = 0,
+    )
+
+    private val historyRequest = MutableStateFlow(HistoryRequest())
+    private val historyLimits = mutableMapOf<Pair<Long?, String>, Int>()
 
     init {
         if (initializeClipboard) {
             viewModelScope.launch { initClipboardManagerUseCase() }
         }
 
-        selectCategory()
+        viewModelScope.launch {
+            historyRequest.flatMapLatest { request ->
+                observeHistory(request).map { request to it }
+            }.combine(getApplicationsUseCase()) { (request, data), applications ->
+                val apps = applications.associateBy { it.id }
+                val items = data.take(request.limit).map { it.toStable(apps[it.applicationId]) }
+                Triple(request, items, data.size > request.limit)
+            }.collect { (request, items, hasMore) ->
+                if (request == historyRequest.value) {
+                    _state.update {
+                        it.copy(
+                            copiedDataList = items,
+                            historyQuery = request.query,
+                            hasMoreCopiedData = hasMore,
+                            isHistoryLoading = false,
+                        )
+                    }
+                }
+            }
+        }
 
         viewModelScope.launch {
-            copiedDataFlow.collect {
-                _state.value = _state.value.copy(currentCopiedData = it)
+            copiedDataFlow.collect { current ->
+                _state.update { it.copy(currentCopiedData = current) }
             }
         }
 
@@ -98,49 +128,69 @@ class ClipboardViewModel(
     }
 
     fun selectCategory(category: CategoryStable? = null) {
-        observeDataJob?.cancel()
-        _state.update { it.copy(selectedCategory = category, copiedDataList = emptyList()) }
-        observeDataJob = viewModelScope.launch {
-            if (category == null) {
-                observeCopiedDataUseCase().combine(getApplicationsUseCase()) { copiedData, applications ->
-                    copiedData to applications
-                }.collect { (copiedData, applications) ->
-                    val combined = copiedData.map {
-                        val app = applications.find { app -> app.id == it.applicationId }
-                        it.toStable(app)
-                    }
-                    _state.value = _state.value.copy(copiedDataList = combined)
-                }
-            } else if (category.id == CategoryStable.UNCATEGORIZED.id) {
-                observeUncategorizedCopiedDataUseCase().combine(getApplicationsUseCase()) { copiedData, applications ->
-                    copiedData to applications
-                }.collect { (copiedData, applications) ->
-                    val combined = copiedData.map {
-                        val app = applications.find { app -> app.id == it.applicationId }
-                        it.toStable(app)
-                    }
-                    _state.value = _state.value.copy(copiedDataList = combined)
-                }
-            } else {
-                observeCopiedDataByCategoryUseCase(category.id).combine(getApplicationsUseCase()) { copiedData, applications ->
-                    copiedData to applications
-                }.collect { (copiedData, applications) ->
-                    val combined = copiedData.map {
-                        val app = applications.find { app -> app.id == it.applicationId }
-                        it.toStable(app)
-                    }
-                    _state.value = _state.value.copy(copiedDataList = combined)
-                }
-            }
+        val categoryId = category?.id?.takeUnless { it == CategoryStable.ALL.id }
+        val current = historyRequest.value
+        if (current.categoryId == categoryId) {
+            _state.update { it.copy(selectedCategory = category) }
+            return
         }
+
+        _state.update {
+            it.copy(
+                selectedCategory = category,
+                copiedDataList = emptyList(),
+                hasMoreCopiedData = false,
+                isHistoryLoading = true,
+            )
+        }
+        historyRequest.value = current.copy(
+            categoryId = categoryId,
+            limit = historyLimits[categoryId to current.query] ?: COPIED_DATA_PAGE_SIZE,
+            revision = current.revision + 1,
+        )
     }
 
-    suspend fun copyCopiedData(data: CopiedDataStable) { addCopiedDataUseCase(data.id) }
+    fun searchHistory(query: String) {
+        val current = historyRequest.value
+        val normalizedQuery = query.trim()
+        if (current.query == normalizedQuery) return
+
+        _state.update {
+            it.copy(
+                copiedDataList = emptyList(),
+                historyQuery = normalizedQuery,
+                hasMoreCopiedData = false,
+                isHistoryLoading = true,
+            )
+        }
+        historyLimits.keys.removeAll { (_, savedQuery) -> savedQuery.isNotEmpty() }
+        historyRequest.value = current.copy(
+            query = normalizedQuery,
+            limit = historyLimits[current.categoryId to normalizedQuery] ?: COPIED_DATA_PAGE_SIZE,
+            revision = current.revision + 1,
+        )
+    }
+
+    fun loadMoreCopiedData() {
+        val current = historyRequest.value
+        val currentState = _state.value
+        if (!currentState.hasMoreCopiedData || currentState.copiedDataList.size < current.limit) return
+
+        val nextLimit = current.limit + COPIED_DATA_PAGE_SIZE
+        historyLimits[current.categoryId to current.query] = nextLimit
+        historyRequest.value = current.copy(limit = nextLimit)
+    }
+
+    suspend fun copyCopiedData(data: CopiedDataStable): Long? = addCopiedDataUseCase(data.id)
 
     fun addCopiedData(data: CopiedDataStable) {
         viewModelScope.launch {
             copyCopiedData(data)
         }
+    }
+
+    fun setPinned(id: Long, pinned: Boolean) {
+        viewModelScope.launch { addCopiedDataToCategory.setPinned(id, pinned) }
     }
 
     fun addCopiedDataToCategory(categoryId: Long, data: CopiedDataStable) {
@@ -170,5 +220,19 @@ class ClipboardViewModel(
                 clearCopiedDataByIdUseCase(selectedCategory?.id)
             }
         }
+    }
+
+    private fun observeHistory(request: HistoryRequest) = with(request) {
+        val queryFilter = query.ifEmpty { null }
+        val fetchLimit = limit + 1
+        when (val id = categoryId) {
+            null -> observeCopiedDataUseCase.observePage(0, fetchLimit, null, false, queryFilter)
+            CategoryStable.UNCATEGORIZED.id -> observeUncategorizedCopiedDataUseCase.observePage(0, fetchLimit, queryFilter)
+            else -> observeCopiedDataByCategoryUseCase.observePage(id, 0, fetchLimit, queryFilter)
+        }
+    }
+
+    private companion object {
+        const val COPIED_DATA_PAGE_SIZE = 50
     }
 }

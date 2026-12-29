@@ -19,6 +19,7 @@ kotlin {
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
+            implementation(projects.shared.features.setting.domain)
             implementation(projects.shared.features.clipboard.domain)
             implementation(projects.shared.features.notifications.domain)
         }

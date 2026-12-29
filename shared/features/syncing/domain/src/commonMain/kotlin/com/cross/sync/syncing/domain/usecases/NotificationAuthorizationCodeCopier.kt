@@ -1,6 +1,7 @@
 package com.cross.sync.syncing.domain.usecases
 
 import com.cross.sync.clipboard.domain.entity.CopiedData
+import com.cross.sync.clipboard.domain.entity.ClipboardWriteOutcome
 import com.cross.sync.clipboard.domain.repository.SystemClipboardRepository
 import com.cross.sync.notifications.domain.entity.SyncedNotification
 import com.cross.sync.notifications.domain.extractAuthorizationCode
@@ -17,6 +18,13 @@ internal class NotificationAuthorizationCodeCopier(
         notification: SyncedNotification,
         now: Long,
         suppressOutbound: (CopiedData.Text) -> Unit,
+    ) = copyIfPresent(notification, now, clipboard.clipboardRevision(), suppressOutbound)
+
+    suspend fun copyIfPresent(
+        notification: SyncedNotification,
+        now: Long,
+        expectedRevision: Long?,
+        suppressOutbound: (CopiedData.Text) -> Unit,
     ) {
         if (!notification.isActive || !notification.hasPreview || notification.isGroupSummary) return
         if (now - notification.postedAt !in -60_000L..MAX_CODE_AGE_MS) return
@@ -30,15 +38,21 @@ internal class NotificationAuthorizationCodeCopier(
         if (key in copied) return
 
         val data = CopiedData.Text(id = 0, text = code, applicationId = notification.packageName)
-        suppressOutbound(data)
-        try {
-            clipboard.setData(data)
+        val outcome = try {
+            if (expectedRevision == null) {
+                clipboard.setData(data, shouldSync = false)
+                ClipboardWriteOutcome.Written(null)
+            } else {
+                clipboard.setDataIfRevision(data, expectedRevision)
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             // A temporarily unavailable OS clipboard must not stop notification synchronization.
             return
         }
+        if (outcome !is ClipboardWriteOutcome.Written) return
+        suppressOutbound(data)
         copied[key] = now
         if (copied.size > 256) copied.remove(copied.keys.first())
     }

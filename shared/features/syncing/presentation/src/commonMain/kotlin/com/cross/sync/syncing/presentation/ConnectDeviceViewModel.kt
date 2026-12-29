@@ -107,7 +107,7 @@ class ConnectDeviceViewModel(
                     _state.update {
                         it.copy(
                             isSendingCopiedData = false,
-                            sendErrorMessage = exception.message ?: "Не удалось отправить данные",
+                            sendErrorMessage = exception.message ?: "Could not send clipboard data",
                             isSendErrorVisible = true
                         )
                     }
@@ -121,7 +121,7 @@ class ConnectDeviceViewModel(
             if (currentClipboardData == null) {
                 _state.update {
                     it.copy(
-                        sendErrorMessage = "Буфер обмена устройства пуст",
+                        sendErrorMessage = "The device clipboard is empty",
                         isSendErrorVisible = true
                     )
                 }
@@ -147,7 +147,7 @@ class ConnectDeviceViewModel(
     fun onLocalNetworkPermissionDenied() {
         updateConnectionState(
             ClientConnectState.Error(
-                "Для синхронизации с Mac нужен доступ к локальной сети"
+                "Allow local network access to sync with your Mac"
             )
         )
     }
@@ -155,11 +155,11 @@ class ConnectDeviceViewModel(
     private fun updateConnectionState(connectState: ClientConnectState) {
         val errorMessage = when (connectState) {
             is ClientConnectState.Disconnected -> {
-                val reason = connectState.cause?.message ?: "Не удалось подключиться к серверу"
-                "Ошибка подключения: $reason"
+                val reason = connectState.cause?.message ?: "Could not connect to your Mac"
+                "Connection Error: $reason"
             }
 
-            is ClientConnectState.Error -> "Ошибка подключения: ${connectState.message}"
+            is ClientConnectState.Error -> "Connection Error: ${connectState.message}"
             else -> null
         }
 
@@ -174,8 +174,8 @@ class ConnectDeviceViewModel(
 
     private fun Throwable.toHumanMessage(): String {
         return when {
-            message?.contains("Unexpected JSON") == true -> "QR-код некорректный"
-            message.isNullOrBlank() -> "Не удалось подключиться к серверу"
+            message?.contains("Unexpected JSON") == true -> "Invalid QR code"
+            message.isNullOrBlank() -> "Could not connect to your Mac"
             else -> message!!
         }
     }

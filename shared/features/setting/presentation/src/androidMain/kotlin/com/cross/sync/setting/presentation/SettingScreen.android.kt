@@ -122,6 +122,18 @@ actual fun SettingScreen(
                     },
                 )
                 SettingGeneralItem(
+                    title = "Automatic Sync",
+                    description = "Pause automatic sharing of clipboard data and notifications.",
+                    trailingText = if (state.automaticSyncPaused) "Paused" else "On",
+                    onTrailingClick = androidViewModel::toggleAutomaticSync,
+                )
+                SettingGeneralItem(
+                    title = "Clipboard Images",
+                    description = "Allow automatic PNG clipboard images up to 1 MiB on updated devices.",
+                    trailingText = if (state.clipboardImagesEnabled) "On" else "Off",
+                    onTrailingClick = androidViewModel::toggleClipboardImages,
+                )
+                SettingGeneralItem(
                     title = "Notification Sync",
                     description = "Sends Android notifications to your paired Mac.",
                     trailingText = if (state.notificationSyncEnabled) "On" else "Off",

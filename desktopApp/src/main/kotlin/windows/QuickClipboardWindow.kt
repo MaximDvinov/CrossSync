@@ -5,6 +5,9 @@ import MacAccessibilityPermission
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.window.WindowDraggableArea
 import androidx.compose.runtime.Composable
@@ -16,9 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.material3.Text
 import androidx.compose.ui.window.ApplicationScope
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.rememberWindowState
@@ -71,6 +76,7 @@ fun ApplicationScope.QuickClipboardWindow(
 
     var previousApplicationPid by remember { mutableStateOf<Int?>(null) }
     var pasteJob by remember { mutableStateOf<Job?>(null) }
+    var pasteFeedback by remember { mutableStateOf<String?>(null) }
     val hideWindow = {
         showWindow = false
         // Hide the AWT peer now: changing Compose state alone waits for recomposition.
@@ -79,6 +85,7 @@ fun ApplicationScope.QuickClipboardWindow(
     val openWindow = {
         pasteJob?.cancel()
         previousApplicationPid = MacOsPaste.captureTarget()
+        pasteFeedback = null
         showWindow = true
     }
     val closeWindow = {
@@ -224,7 +231,7 @@ fun ApplicationScope.QuickClipboardWindow(
 
         WindowDraggableArea {
             AppTheme {
-                Box {
+                Box(modifier = Modifier.fillMaxSize()) {
                     when (quickAccessContent) {
                         QuickAccessContent.CLIPBOARD -> ClipboardScreen(
                         viewModel = clipboardViewModel,
@@ -256,12 +263,17 @@ fun ApplicationScope.QuickClipboardWindow(
                             val target = previousApplicationPid
                             pasteJob?.cancel()
                             pasteJob = coroutineScope.launch {
-                                copyToClipboard(data.id)
+                                val clipboardRevision = copyToClipboard(data.id)
                                 currentCoroutineContext().ensureActive()
                                 hideWindow()
-                                val result = MacOsPaste.paste(target)
-                                if (result != MacPasteResult.SENT) {
+                                val result = MacOsPaste.paste(target, clipboardRevision)
+                                if (result == MacPasteResult.SENT) {
+                                    pasteFeedback = null
+                                } else {
                                     println("CrossSync: automatic paste skipped ($result); item remains in clipboard")
+                                    pasteFeedback = "Item copied. Return to your app and press ⌘V."
+                                    showWindow = true
+                                    awtWindow?.isVisible = true
                                 }
                             }
                         }
@@ -278,6 +290,17 @@ fun ApplicationScope.QuickClipboardWindow(
                                 .background(AppTheme.colors.background),
                             onBack = { quickAccessContent = QuickAccessContent.CLIPBOARD },
                             compact = true,
+                        )
+                    }
+                    pasteFeedback?.let { feedback ->
+                        Text(
+                            text = feedback,
+                            color = AppTheme.colors.onSurface,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .background(AppTheme.colors.surfaceVariant)
+                                .padding(12.dp),
                         )
                     }
                 }

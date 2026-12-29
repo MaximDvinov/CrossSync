@@ -13,4 +13,5 @@ interface NotificationRepository {
     suspend fun clearHistoryBefore(olderThanEpochMillis: Long)
     fun observeNotifications(): Flow<List<SyncedNotification>>
     fun observeActiveNotifications(): Flow<List<SyncedNotification>>
+    fun observeLastSyncAt(): Flow<Long?>
 }

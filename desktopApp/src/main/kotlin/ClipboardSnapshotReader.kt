@@ -6,17 +6,29 @@ internal class ClipboardSnapshotReader(private val revision: () -> Long?) {
     private var snapshot: CopiedData? = null
 
     @Synchronized
-    fun read(load: () -> CopiedData?): CopiedData? {
-        val current = revision()
-        if (current != null && current == lastRevision) return snapshot
+    fun read(load: () -> CopiedData?): CopiedData? = readWithRevision(load).data
+
+    @Synchronized
+    fun readWithRevision(load: () -> CopiedData?): ClipboardSnapshot {
+        val beforeRead = revision()
+        if (beforeRead != null && beforeRead == lastRevision && snapshot != null) {
+            return ClipboardSnapshot(snapshot, beforeRead)
+        }
         snapshot = null
         lastRevision = null
         val data = load()
+        val afterRead = revision()
         // A failed read or a clipboard change during decoding must be retried next time.
-        if (data != null && current != null && current == revision()) {
-            lastRevision = current
+        if (data != null && beforeRead != null && beforeRead == afterRead) {
+            lastRevision = beforeRead
             snapshot = data
+            return ClipboardSnapshot(data, beforeRead)
         }
-        return data
+        return ClipboardSnapshot(data, null)
     }
 }
+
+internal data class ClipboardSnapshot(
+    val data: CopiedData?,
+    val revision: Long?,
+)

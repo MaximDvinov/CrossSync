@@ -3,6 +3,7 @@ package com.cross.sync.setting.presentation
 import androidx.lifecycle.ViewModel
 import com.cross.sync.clipboard.domain.entity.Application
 import com.cross.sync.clipboard.domain.entity.Category
+import com.cross.sync.setting.domain.ApplicationNotificationRule
 import com.cross.sync.setting.domain.DesktopNotificationDelivery
 import com.cross.sync.syncing.domain.entity.DeviceData
 import com.cross.sync.syncing.domain.entity.PairingState
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 data class SettingState(
+    val clipboardImagesEnabled: Boolean = false,
+    val automaticSyncPaused: Boolean = false,
+    val notificationRules: Map<String, ApplicationNotificationRule> = emptyMap(),
     val launchAtSystemStartup: Boolean = false,
     val localization: String = "English",
     val platformError: String? = null,

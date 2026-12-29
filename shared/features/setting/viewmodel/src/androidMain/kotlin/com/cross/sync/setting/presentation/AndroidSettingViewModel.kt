@@ -26,6 +26,8 @@ class AndroidSettingViewModel(
         val generalSettings = settingPreferencesStore.getGeneralSettings()
         _state.update {
             it.copy(
+                clipboardImagesEnabled = generalSettings.clipboardImagesEnabled,
+                automaticSyncPaused = generalSettings.automaticSyncPaused,
                 clipboardAutoClearTimeoutDays = generalSettings.clipboardAutoClearTimeoutDays,
                 themeMode = AppThemeMode.fromStoredValue(generalSettings.themeMode),
                 notificationSyncEnabled = generalSettings.notificationSyncEnabled,
@@ -54,6 +56,18 @@ class AndroidSettingViewModel(
         )
         settingPreferencesStore.setClipboardAutoClearTimeoutDays(newValue)
         _state.update { it.copy(clipboardAutoClearTimeoutDays = newValue) }
+    }
+
+    fun toggleClipboardImages() {
+        val enabled = !_state.value.clipboardImagesEnabled
+        settingPreferencesStore.setClipboardImagesEnabled(enabled)
+        _state.update { it.copy(clipboardImagesEnabled = enabled) }
+    }
+
+    fun toggleAutomaticSync() {
+        val paused = !_state.value.automaticSyncPaused
+        settingPreferencesStore.setAutomaticSyncPaused(paused)
+        _state.update { it.copy(automaticSyncPaused = paused) }
     }
 
     fun setThemeMode(themeMode: AppThemeMode) {

@@ -1,0 +1,4 @@
+<resources>
+    <string name="screen_control_service_name">CrossSync · Control from Mac</string>
+    <string name="screen_control_service_description">Allows your paired Mac to tap, swipe, and use Back and Home during a screen sharing session when you allow control.</string>
+</resources>

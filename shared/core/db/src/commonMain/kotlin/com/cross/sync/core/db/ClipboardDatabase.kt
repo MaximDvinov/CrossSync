@@ -13,6 +13,7 @@ import com.cross.sync.core.db.entities.CategoryEntity
 import com.cross.sync.core.db.entities.CopiedDataConverters
 import com.cross.sync.core.db.entities.CopiedDataEntity
 import com.cross.sync.core.db.entities.DeviceEntity
+import com.cross.sync.core.db.entities.NotificationSyncStateEntity
 import com.cross.sync.core.db.entities.SyncedNotificationEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
@@ -25,8 +26,9 @@ import kotlinx.coroutines.IO
         CategoryCopiedDataCrossRef::class,
         DeviceEntity::class,
         SyncedNotificationEntity::class,
+        NotificationSyncStateEntity::class,
     ],
-    version = 6,
+    version = 7,
 )
 @TypeConverters(CopiedDataConverters::class)
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -47,7 +49,7 @@ fun getRoomDatabase(
     builder: RoomDatabase.Builder<AppDatabase>,
 ): AppDatabase {
     return builder
-        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
         .build()
@@ -106,6 +108,20 @@ private val MIGRATION_5_6 = object : Migration(5, 6) {
     override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
         connection.prepare(
             "ALTER TABLE `synced_notifications` ADD COLUMN `shortCriticalText` TEXT NOT NULL DEFAULT ''"
+        ).use { it.step() }
+    }
+}
+
+private val MIGRATION_6_7 = object : Migration(6, 7) {
+    override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+        connection.prepare(
+            """
+            CREATE TABLE IF NOT EXISTS `notification_sync_state` (
+                `deviceId` TEXT NOT NULL,
+                `lastSyncedAt` INTEGER NOT NULL,
+                PRIMARY KEY(`deviceId`)
+            )
+            """.trimIndent()
         ).use { it.step() }
     }
 }

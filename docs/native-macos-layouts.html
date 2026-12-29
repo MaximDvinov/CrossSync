@@ -1,0 +1,741 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CrossSync — варианты окна macOS</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+      color: var(--ink);
+      background: var(--canvas);
+      --ink: #20232a;
+      --muted: #656c76;
+      --line: #e5e7eb;
+      --blue: #1769d2;
+      --blue-tint: #e8f1ff;
+      --panel: #f5f6f8;
+      --surface: #fff;
+      --chrome: #f7f8fa;
+      --snippet: #555d68;
+      --outline: #dfe2e7;
+      --selected-line: #d3e2f8;
+      --row-hover: #f7f9fc;
+      --status: #397047;
+      --status-dot: #35a354;
+      --disabled: #8a8e96;
+      --canvas: #e9ebef;
+      --primary-ink: #ffffff;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --ink: #f1f2f4;
+      --muted: #b2b6bf;
+      --line: #3b3e45;
+      --blue: #78a9ff;
+      --blue-tint: #263852;
+      --panel: #24262a;
+      --surface: #1c1d20;
+      --chrome: #24262a;
+      --snippet: #d1d4db;
+      --outline: #454a54;
+      --selected-line: #41699d;
+      --row-hover: #2c3038;
+      --status: #a4d8b0;
+      --status-dot: #68bd80;
+      --disabled: #858992;
+      --canvas: #111214;
+      --primary-ink: #111214;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 28px; }
+    header { max-width: 1160px; margin: 0 auto 20px; display: flex; align-items: end; justify-content: space-between; gap: 20px; }
+    h1 { font-size: 23px; line-height: 1.2; margin: 0 0 6px; font-weight: 650; letter-spacing: -.025em; }
+    header p { color: var(--muted); margin: 0; }
+    button, input { font: inherit; }
+    button { color: inherit; }
+    .width-control { display: flex; align-items: center; gap: 10px; white-space: nowrap; }
+    .width-control label { color: var(--muted); }
+    input[type="range"] { accent-color: var(--blue); width: 150px; }
+    .stage { max-width: 1160px; margin: auto; }
+    .window { min-height: 610px; background: var(--surface); border: 1px solid var(--line); border-radius: 11px; box-shadow: 0 18px 48px #29364b1c, 0 2px 6px #29364b10; overflow: hidden; }
+    .titlebar { height: 48px; display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 0 15px; border-bottom: 1px solid var(--line); background: var(--chrome); }
+    .traffic { display: flex; gap: 7px; }
+    .traffic i { width: 12px; height: 12px; border-radius: 50%; background: #ff6058; border: 1px solid #e5504a; }
+    .traffic i:nth-child(2) { background: #ffbd2e; border-color: #e2a820; }
+    .traffic i:nth-child(3) { background: #28c840; border-color: #25af39; }
+    .window-title { font-weight: 600; }
+    .device { justify-self: end; color: var(--status); display: flex; align-items: center; gap: 7px; font-size: 12px; }
+    .status-dot { height: 7px; width: 7px; border-radius: 50%; background: var(--status-dot); }
+    .workspace { height: 562px; min-height: 0; display: grid; grid-template-columns: 190px minmax(260px, 1fr) 294px; }
+    .sidebar { background: var(--panel); padding: 16px 10px; border-right: 1px solid var(--line); }
+    .nav-section { color: var(--muted); text-transform: uppercase; font-size: 10px; letter-spacing: .06em; padding: 8px 9px 5px; }
+    .nav-item { width: 100%; text-align: left; border: 0; background: transparent; padding: 7px 9px; border-radius: 6px; margin: 1px 0; cursor: pointer; }
+    .nav-item.selected { color: var(--blue); background: var(--blue-tint); font-weight: 600; }
+    .nav-item.indent { padding-left: 21px; }
+    .count { float: right; color: var(--muted); font-weight: 400; }
+    .main { min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+    .toolbar { min-height: 57px; display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    .toolbar h2 { font-size: 15px; margin: 0; white-space: nowrap; }
+    .search { flex: 1; min-width: 80px; border: 1px solid var(--outline); border-radius: 6px; height: 30px; padding: 0 9px; outline: none; color: var(--ink); background: var(--surface); }
+    .search:focus { border-color: #6da0e2; box-shadow: 0 0 0 3px #1769d21a; }
+    .plain-action { color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 6px; padding: 5px 9px; cursor: pointer; white-space: nowrap; }
+    .rows { padding: 7px; flex: 1; min-height: 0; overflow-y: auto; outline: none; }
+    .rows:focus-visible { box-shadow: inset 0 0 0 2px #1769d2; }
+    .row { display: block; width: 100%; text-align: left; color: var(--ink); background: var(--surface); border: 1px solid transparent; border-radius: 7px; padding: 10px 11px; margin-bottom: 3px; cursor: pointer; }
+    .row:hover { background: var(--row-hover); }
+    .row.selected { background: var(--blue-tint); border-color: var(--selected-line); }
+    .row-top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+    .row strong { font-weight: 560; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .row time, .metadata { color: var(--muted); font-size: 11px; white-space: nowrap; }
+    .snippet { display: block; color: var(--snippet); margin-top: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .metadata { display: block; margin-top: 5px; }
+    .inspector { border-left: 1px solid var(--line); padding: 20px 19px; min-width: 0; }
+    .inspector h3 { font-size: 14px; margin: 0 0 8px; }
+    .inspector .type { font-size: 11px; color: var(--muted); margin-bottom: 15px; }
+    .detail { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--snippet); line-height: 1.6; margin: 0 0 18px; }
+    .detail-actions { display: flex; gap: 8px; }
+    .primary { background: var(--blue); color: var(--primary-ink); border: 1px solid var(--blue); border-radius: 6px; padding: 6px 12px; cursor: pointer; }
+    .empty { color: var(--muted); padding: 24px 12px; text-align: center; }
+    .compact-back { display: none; }
+    .notes { max-width: 1160px; margin: 17px auto 0; color: var(--muted); font-size: 12px; display: flex; justify-content: space-between; gap: 30px; }
+    .notes p { max-width: 610px; margin: 0; }
+    .notes a { color: var(--blue); }
+    .keyboard { color: #777e89; white-space: nowrap; }
+    .compact .workspace { grid-template-columns: minmax(0, 1fr); }
+    .compact .sidebar { display: none; }
+    .compact .inspector { display: none; }
+    .compact.show-detail .main { display: none; }
+    .compact.show-detail .inspector { display: block; border-left: 0; padding: 19px 22px; }
+    .compact.show-detail .compact-back { display: inline-flex; }
+    .compact .toolbar { gap: 8px; }
+    .compact .toolbar h2 { flex: 1; }
+    .component-lab { max-width: 1160px; margin: 52px auto 0; padding-bottom: 70px; }
+    .lab-header { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin-bottom: 22px; }
+    .lab-header h2 { margin: 0 0 5px; font-size: 21px; letter-spacing: -.02em; }
+    .lab-header p { color: var(--muted); margin: 0; }
+    .theme-toggle { display: inline-flex; align-items: center; gap: 8px; padding: 7px 11px; border: 1px solid var(--outline); border-radius: 7px; color: var(--ink); background: var(--surface); cursor: pointer; }
+    .theme-dot { display: inline-block; width: 12px; height: 12px; border: 1.5px solid currentColor; border-radius: 50%; }
+    .lab-section { margin: 25px 0 0; }
+    .lab-section h3 { font-size: 15px; margin: 0 0 10px; }
+    .token-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--surface); }
+    .token { min-width: 0; padding: 12px; border-right: 1px solid var(--line); }
+    .token:last-child { border-right: 0; }
+    .swatch { display: block; height: 28px; border: 1px solid var(--line); border-radius: 5px; margin-bottom: 8px; background: var(--swatch); }
+    .token b, .token code { display: block; overflow-wrap: anywhere; }
+    .token b { font-size: 12px; }
+    .token code { margin-top: 3px; color: var(--muted); font-size: 10px; }
+    .specimen-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .specimen { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .specimen-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; color: var(--muted); font-size: 11px; margin-bottom: 7px; }
+    .sample-row { display: flex; align-items: center; width: 100%; min-width: 0; gap: 10px; padding: 8px; border: 1px solid transparent; border-radius: 6px; color: var(--ink); text-align: left; background: var(--surface); cursor: pointer; }
+    .sample-row:hover { background: var(--row-hover); }
+    .sample-row:focus-visible, .sample-action:focus-visible, .theme-toggle:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+    .sample-row.is-selected { border-color: var(--selected-line); background: var(--blue-tint); }
+    .sample-copy { min-width: 0; flex: 1; }
+    .sample-copy b, .sample-copy span { display: block; }
+    .sample-copy b { font-weight: 570; line-height: 1.35; overflow-wrap: anywhere; }
+    .sample-copy span { color: var(--muted); font-size: 11px; margin-top: 3px; overflow-wrap: anywhere; }
+    .sample-meta { flex: 0 0 auto; max-width: 132px; color: var(--muted); font-size: 10px; text-align: right; overflow-wrap: anywhere; }
+    .sample-type { color: var(--blue); font-size: 10px; font-weight: 600; }
+    .preview-thumb { flex: 0 0 44px; height: 44px; border: 1px solid var(--line); border-radius: 5px; background: linear-gradient(140deg, #dce8f6 0 48%, #b8cce4 48% 51%, #edf1f6 51%); }
+    .file-mark { flex: 0 0 34px; width: 34px; height: 40px; border: 1.5px solid var(--muted); border-radius: 4px; display: grid; place-items: center; font-size: 9px; font-weight: 700; }
+    .state-focus { outline: 3px solid var(--blue); outline-offset: 2px; }
+    .sample-action { display: inline-flex; align-items: center; gap: 7px; padding: 6px 9px; color: var(--ink); background: var(--surface); border: 1px solid var(--outline); border-radius: 6px; cursor: pointer; }
+    .sample-action[disabled] { color: var(--disabled); cursor: default; }
+    .copy-icon { width: 16px; height: 16px; flex: 0 0 16px; color: var(--muted); }
+    .copy-icon path { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+    .device-samples { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .device-state { display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+    .device-state .status-dot { flex: 0 0 7px; }
+    .device-state.offline { color: var(--muted); }
+    .device-state.offline .status-dot { background: var(--muted); }
+    .progress-demo { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+    .progress-demo label { font-weight: 560; }
+    .progress-demo progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--blue); }
+    .empty-state { padding: 22px 14px; border: 1px dashed var(--outline); border-radius: 8px; text-align: center; background: var(--surface); }
+    .empty-state b { display: block; margin-bottom: 3px; }
+    .empty-state p { margin: 0; color: var(--muted); }
+    .empty-state button { margin-top: 12px; }
+    .disabled-note { color: var(--muted); font-size: 11px; margin: 8px 0 0; }
+    .scenario-lab { max-width: 1160px; margin: 8px auto 80px; }
+    .scenario-lab h2 { margin: 0 0 5px; font-size: 21px; }
+    .scenario-intro { color: var(--muted); margin: 0 0 18px; max-width: 72ch; }
+    .scenario-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--surface); }
+    .scenario-nav { display: flex; flex-direction: column; gap: 3px; padding: 10px; background: var(--panel); border-right: 1px solid var(--line); }
+    .scenario-tab { padding: 8px 10px; border: 0; border-radius: 6px; color: var(--ink); text-align: left; background: transparent; cursor: pointer; }
+    .scenario-tab:hover { background: var(--row-hover); }
+    .scenario-tab[aria-current="page"] { color: var(--blue); background: var(--blue-tint); font-weight: 600; }
+    .scenario-content { min-width: 0; padding: 22px; }
+    .scenario-content h3 { margin: 0 0 6px; font-size: 17px; }
+    .scenario-content > p { margin: 0 0 15px; color: var(--muted); }
+    .scenario-toolbar, .scenario-actions, .scenario-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .scenario-toolbar { justify-content: space-between; margin-bottom: 14px; }
+    .scenario-status { justify-content: space-between; padding: 10px 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 7px; color: var(--muted); background: var(--panel); }
+    .scenario-status[data-kind="success"] { color: var(--status); }
+    .scenario-status[data-kind="error"] { color: #a33b38; background: #fff3f1; }
+    :root[data-theme="dark"] .scenario-status[data-kind="error"] { color: #ffaaa5; background: #382221; }
+    .scenario-list { display: grid; gap: 5px; max-height: 230px; overflow: auto; }
+    .scenario-row { width: 100%; padding: 10px 11px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); text-align: left; background: var(--surface); cursor: pointer; }
+    .scenario-row[aria-selected="true"] { background: var(--blue-tint); border-color: var(--selected-line); }
+    .scenario-row small { display: block; margin-top: 3px; color: var(--muted); }
+    .scenario-field { display: grid; gap: 5px; max-width: 480px; margin: 10px 0; }
+    .scenario-field input, .scenario-field textarea, .scenario-field select { min-width: 0; padding: 7px 9px; border: 1px solid var(--outline); border-radius: 6px; color: var(--ink); background: var(--surface); }
+    .scenario-field textarea { min-height: 70px; resize: vertical; }
+    .scenario-callout { padding: 11px 12px; margin: 12px 0; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+    .scenario-qr { display: grid; grid-template-columns: 132px minmax(0, 1fr); align-items: center; gap: 16px; max-width: 440px; padding: 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--surface); }
+    .scenario-qr svg { width: 132px; height: 132px; background: white; }
+    .scenario-qr p { margin: 0; color: var(--muted); }
+    .scenario-preview { min-height: 250px; display: grid; place-items: center; padding: 18px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel); }
+    .phone-screen { width: min(250px, 100%); min-height: 200px; padding: 16px; border: 7px solid #444a54; border-radius: 20px; color: #20232a; background: #f7f8fa; }
+    .phone-screen b, .phone-screen span { display: block; }
+    .phone-screen span { margin-top: 9px; color: #555d68; }
+    .scenario-content :focus-visible, .scenario-tab:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+    .scenario-footnote { margin-top: 10px; color: var(--muted); font-size: 11px; }
+    @media (max-width: 700px) {
+      .lab-header { align-items: start; flex-direction: column; }
+      .token-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .token:nth-child(2n) { border-right: 0; }
+      .token:last-child { grid-column: 1 / -1; }
+      .specimen-grid { grid-template-columns: minmax(0, 1fr); }
+      .sample-meta { max-width: 92px; }
+      .scenario-layout { grid-template-columns: minmax(0, 1fr); }
+      .scenario-nav { flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+      .scenario-tab { flex: 0 0 auto; }
+      .scenario-content { padding: 16px; }
+      .scenario-qr { grid-template-columns: 100px minmax(0, 1fr); }
+      .scenario-qr svg { width: 100px; height: 100px; }
+    }
+    @media (max-width: 650px) {
+      body { padding: 14px; }
+      header { align-items: start; flex-direction: column; }
+      .window { min-height: 560px; }
+      .workspace { grid-template-columns: minmax(0, 1fr); }
+      .sidebar, .inspector { display: none; }
+      .notes { display: block; }
+      .keyboard { margin-top: 10px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Окно истории CrossSync</h1>
+      <p>Два режима macOS. Поиск, выделение и позиция списка переживают смену ширины.</p>
+    </div>
+    <div class="width-control">
+      <label for="width">Ширина окна</label>
+      <input id="width" type="range" min="560" max="1160" value="1040" aria-label="Ширина окна макета">
+      <output id="width-value">1040 pt · широкий</output>
+    </div>
+  </header>
+
+  <main class="stage">
+    <section class="window" id="window" aria-label="Интерактивный макет главного окна CrossSync">
+      <div class="titlebar">
+        <div class="traffic" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="window-title">CrossSync</div>
+        <div class="device"><i class="status-dot"></i> Pixel 8 · подключён</div>
+      </div>
+      <div class="workspace">
+        <nav class="sidebar" aria-label="Разделы">
+          <div class="nav-section">Избранное</div>
+          <button class="nav-item selected">Буфер <span class="count">128</span></button>
+          <button class="nav-item">Уведомления <span class="count">3</span></button>
+          <button class="nav-item">Устройства</button>
+          <div class="nav-section">Категории</div>
+          <button class="nav-item indent">Все записи</button>
+          <button class="nav-item indent">Работа</button>
+          <button class="nav-item indent">Ссылки</button>
+          <button class="nav-item indent">Личное</button>
+        </nav>
+        <section class="main" aria-label="Записи буфера">
+          <div class="toolbar">
+            <h2>Буфер</h2>
+            <input id="search" class="search" type="search" value="отчёт" placeholder="Поиск в истории" aria-label="Поиск в истории">
+            <button class="plain-action">Все записи</button>
+          </div>
+          <div class="rows" id="rows" role="listbox" tabindex="0" aria-label="Результаты поиска">
+            <button class="row" role="option" aria-selected="false" data-title="Ссылка на отчёт по синхронизации" data-type="Ссылка · Safari" data-detail="https://example.com/reports/sync-performance\n\nЗаметка: итоговый отчёт за декабрь" data-meta="Сегодня, 14:32 · MacBook Pro">
+              <span class="row-top"><strong>Ссылка на отчёт по синхронизации</strong><time>14:32</time></span><span class="snippet">example.com/reports/sync-performance</span><span class="metadata">Safari · Сегодня</span>
+            </button>
+            <button class="row selected" role="option" aria-selected="true" data-title="Отчёт о стабильности сети" data-type="Текст · Notes" data-detail="Стабильность соединения после сна\n\nПовторное подключение прошло успешно. Проверить доставку очереди после смены Wi-Fi." data-meta="Вчера, 18:06 · Pixel 8">
+              <span class="row-top"><strong>Отчёт о стабильности сети</strong><time>Вчера</time></span><span class="snippet">Стабильность соединения после сна — повторное подключение прошло успешно…</span><span class="metadata">Notes · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Черновик отчёта: проверка импорта" data-type="Текст · Slack" data-detail="Проверить повторный импорт после потери сети и сверить сохранённые записи." data-meta="Пн, 10:14 · MacBook Pro">
+              <span class="row-top"><strong>Черновик отчёта: проверка импорта</strong><time>Пн</time></span><span class="snippet">Проверить повторный импорт после потери сети…</span><span class="metadata">Slack · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт за прошлую неделю" data-type="Текст · Messages" data-detail="Сводка задач за прошлую неделю." data-meta="Пт · Pixel 8">
+              <span class="row-top"><strong>Отчёт за прошлую неделю</strong><time>Пт</time></span><span class="snippet">Сводка задач за прошлую неделю.</span><span class="metadata">Messages · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт о вложениях" data-type="Текст · Mail" data-detail="Список вложений для передачи команде." data-meta="Вс · MacBook Pro">
+              <span class="row-top"><strong>Отчёт о вложениях</strong><time>Вс</time></span><span class="snippet">Список вложений для передачи команде.</span><span class="metadata">Mail · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Итоговый отчёт по релизу" data-type="Текст · Notes" data-detail="Сводка проверки перед выпуском." data-meta="Сб · Pixel 8">
+              <span class="row-top"><strong>Итоговый отчёт по релизу</strong><time>Сб</time></span><span class="snippet">Сводка проверки перед выпуском.</span><span class="metadata">Notes · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт о тестировании" data-type="Текст · Slack" data-detail="Результаты ручного прогона на двух устройствах." data-meta="Пт · MacBook Pro">
+              <span class="row-top"><strong>Отчёт о тестировании</strong><time>Пт</time></span><span class="snippet">Результаты ручного прогона на двух устройствах.</span><span class="metadata">Slack · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт: план на декабрь" data-type="Текст · Messages" data-detail="Черновик плана работ на декабрь." data-meta="Чт · Pixel 8">
+              <span class="row-top"><strong>Отчёт: план на декабрь</strong><time>Чт</time></span><span class="snippet">Черновик плана работ на декабрь.</span><span class="metadata">Messages · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт о поиске" data-type="Ссылка · Safari" data-detail="https://example.com/reports/search" data-meta="Ср · MacBook Pro">
+              <span class="row-top"><strong>Отчёт о поиске</strong><time>Ср</time></span><span class="snippet">example.com/reports/search</span><span class="metadata">Safari · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Сводный отчёт команды" data-type="Текст · Notes" data-detail="Сводка обсуждения команды." data-meta="Вт · Pixel 8">
+              <span class="row-top"><strong>Сводный отчёт команды</strong><time>Вт</time></span><span class="snippet">Сводка обсуждения команды.</span><span class="metadata">Notes · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт о сети после сна" data-type="Текст · Slack" data-detail="Наблюдения после восстановления Mac из сна." data-meta="Пн · MacBook Pro">
+              <span class="row-top"><strong>Отчёт о сети после сна</strong><time>Пн</time></span><span class="snippet">Наблюдения после восстановления Mac из сна.</span><span class="metadata">Slack · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Отчёт по передаче данных" data-type="Текст · Messages" data-detail="Проверить доставку при нестабильной сети." data-meta="Пн · Pixel 8">
+              <span class="row-top"><strong>Отчёт по передаче данных</strong><time>Пн</time></span><span class="snippet">Проверить доставку при нестабильной сети.</span><span class="metadata">Messages · Работа</span>
+            </button>
+            <button class="row" role="option" aria-selected="false" data-title="Архивный отчёт" data-type="Текст · Notes" data-detail="Сохранённая заметка с итогами." data-meta="Дек · MacBook Pro">
+              <span class="row-top"><strong>Архивный отчёт</strong><time>Дек</time></span><span class="snippet">Сохранённая заметка с итогами.</span><span class="metadata">Notes · Работа</span>
+            </button>
+          </div>
+        </section>
+        <aside class="inspector" aria-label="Подробности выбранной записи">
+          <button class="plain-action compact-back" id="back">Назад</button>
+          <h3 id="detail-title">Отчёт о стабильности сети</h3>
+          <div class="type" id="detail-type">Текст · Notes</div>
+          <p class="detail" id="detail-text">Стабильность соединения после сна
+
+Повторное подключение прошло успешно. Проверить доставку очереди после смены Wi-Fi.</p>
+          <div class="metadata" id="detail-meta">Вчера, 18:06 · Pixel 8</div>
+          <div class="detail-actions" style="margin-top:18px"><button class="primary">Вставить</button><button class="plain-action">Копировать</button></div>
+        </aside>
+      </div>
+    </section>
+  </main>
+  <footer class="notes">
+    <p>Макет поведения: запрос «отчёт» → выбрать старую запись → открыть подробности → сузить или расширить окно → вернуться к той же записи. Данные в списке демонстрационные.</p>
+    <div class="keyboard">Клавиатура · ⌘F поиск · ↑ ↓ выбор · Enter открыть · Esc назад</div>
+  </footer>
+  <section class="component-lab" aria-labelledby="visual-system-title">
+    <div class="lab-header">
+      <div>
+        <h2 id="visual-system-title">Визуальная система</h2>
+        <p>Токены и состояния компонентов на реальных сценариях истории.</p>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-pressed="false" aria-label="Включить тёмную тему">
+        <span class="theme-dot" aria-hidden="true"></span><span id="theme-label">Светлая тема</span>
+      </button>
+    </div>
+    <section class="lab-section" aria-labelledby="tokens-title">
+      <h3 id="tokens-title">Цветовые роли</h3>
+      <div class="token-strip">
+        <div class="token"><span class="swatch" style="--swatch:var(--canvas)"></span><b>Рабочий фон</b><code>--canvas</code></div>
+        <div class="token"><span class="swatch" style="--swatch:var(--surface)"></span><b>Поверхность</b><code>--surface</code></div>
+        <div class="token"><span class="swatch" style="--swatch:var(--ink)"></span><b>Основной текст</b><code>--ink</code></div>
+        <div class="token"><span class="swatch" style="--swatch:var(--blue)"></span><b>Акцент и фокус</b><code>--blue</code></div>
+        <div class="token"><span class="swatch" style="--swatch:var(--blue-tint)"></span><b>Выделение</b><code>--blue-tint</code></div>
+      </div>
+    </section>
+    <section class="lab-section" aria-labelledby="rows-title">
+      <h3 id="rows-title">Строки истории</h3>
+      <div class="specimen-grid">
+        <article class="specimen">
+          <div class="specimen-title"><span>Обычная · текст</span><span>44 pt</span></div>
+          <button class="sample-row" type="button" aria-label="Открыть запись. Ссылка на финальную версию руководства по синхронизации, архивный материал за прошлую неделю">
+            <span class="sample-copy"><b>Ссылка на финальную версию руководства по синхронизации</b><span>Archived item from last week · Notes</span></span>
+            <span class="sample-meta">Вчера, 18:06 · MacBook Pro</span>
+          </button>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Выбранная · длинный русский текст</span><span>выделение</span></div>
+          <button class="sample-row is-selected" type="button" aria-selected="true" aria-label="Выбрано. Сводный отчёт о восстановлении соединения после сна и смены беспроводной сети">
+            <span class="sample-copy"><b>Сводный отчёт о восстановлении соединения после сна и смены беспроводной сети</b><span>Повторное подключение прошло успешно. Доставка очереди проверена.</span></span>
+            <span class="sample-meta">Пн, 10:14 · Pixel 8</span>
+          </button>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Ссылка · длинный английский адрес</span><span>перенос</span></div>
+          <button class="sample-row" type="button" aria-label="Открыть ссылку на отчёт о восстановлении соединения">
+            <span class="sample-copy"><span class="sample-type">LINK</span><b>Cross-device synchronization recovery report</b><span>https://example.com/archive/reports/cross-device-synchronization/recovery-after-sleep-and-network-change</span></span>
+            <span class="sample-meta">Safari · 2 days ago</span>
+          </button>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Изображение · предпросмотр</span><span>56 pt</span></div>
+          <button class="sample-row" type="button" aria-label="Открыть изображение. Длинное имя файла снимка экрана с результатами синхронизации">
+            <span class="preview-thumb" role="img" aria-label="Миниатюра изображения"></span>
+            <span class="sample-copy"><b>Снимок экрана с результатами синхронизации и восстановления истории</b><span>PNG · 2,4 MB · Photos</span></span>
+            <span class="sample-meta">Сегодня</span>
+          </button>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Файл · состояние кнопки</span><span>disabled</span></div>
+          <div class="sample-row" role="group" aria-label="PDF отчёт, передача приостановлена">
+            <span class="file-mark" aria-hidden="true">PDF</span>
+            <span class="sample-copy"><b>Quarterly cross-device synchronization report.pdf</b><span>PDF · 4,8 MB · MacBook Pro</span></span>
+            <button class="sample-action" type="button" disabled aria-label="Вставка недоступна, устройство не подключено">
+              <svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 12.9V17.1C16 20.6 14.6 22 11.1 22H6.9C3.4 22 2 20.6 2 17.1V12.9C2 9.4 3.4 8 6.9 8H11.1C14.6 8 16 9.4 16 12.9Z"/><path d="M22 6.9V11.1C22 14.6 20.6 16 17.1 16H16V12.9C16 9.4 14.6 8 11.1 8H8V6.9C8 3.4 9.4 2 12.9 2H17.1C20.6 2 22 3.4 22 6.9Z"/></svg>
+              <span>Вставить</span>
+            </button>
+          </div>
+          <p class="disabled-note">Устройство не подключено · доступно после восстановления связи</p>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Действие · фокус клавиатуры</span><span>наведите или нажмите Tab</span></div>
+          <button class="sample-action" type="button" id="focus-demo" aria-label="Открыть подробности выбранной записи">
+            <span>Открыть подробности</span>
+          </button>
+          <p class="disabled-note">Обводка фокуса использует акцент и остаётся видимой в обеих темах.</p>
+        </article>
+      </div>
+    </section>
+    <section class="lab-section" aria-labelledby="status-title">
+      <h3 id="status-title">Статусы, прогресс и пустой список</h3>
+      <div class="specimen-grid">
+        <article class="specimen">
+          <div class="specimen-title"><span>Устройство</span><span>текст плюс цвет</span></div>
+          <div class="device-samples">
+            <span class="device-state" role="status" aria-label="Pixel 8 подключён"><i class="status-dot" aria-hidden="true"></i>Pixel 8 · подключён</span>
+            <span class="device-state offline" role="status" aria-label="Pixel 8 не в сети"><i class="status-dot" aria-hidden="true"></i>Pixel 8 · офлайн</span>
+          </div>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Передача файла</span><span>65 процентов</span></div>
+          <div class="progress-demo">
+            <label for="transfer-progress">Обновление отчёта.pdf</label><span>65%</span>
+            <progress id="transfer-progress" value="65" max="100" aria-label="Передача файла завершена на 65 процентов"></progress>
+          </div>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Пустая история</span><span>нет записей</span></div>
+          <div class="empty-state" role="status" aria-label="История пока пуста">
+            <b>Здесь появятся скопированные записи</b>
+            <p>Скопируйте текст или ссылку на любом подключённом устройстве.</p>
+            <button class="primary" type="button">Открыть буфер</button>
+          </div>
+        </article>
+        <article class="specimen">
+          <div class="specimen-title"><span>Состояния компонентов</span><span>наведение · выделение · отключение</span></div>
+          <button class="sample-action" type="button" aria-label="Копировать содержимое записи">
+            <svg class="copy-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M16 12.9V17.1C16 20.6 14.6 22 11.1 22H6.9C3.4 22 2 20.6 2 17.1V12.9C2 9.4 3.4 8 6.9 8H11.1C14.6 8 16 9.4 16 12.9Z"/><path d="M22 6.9V11.1C22 14.6 20.6 16 17.1 16H16V12.9C16 9.4 14.6 8 11.1 8H8V6.9C8 3.4 9.4 2 12.9 2H17.1C20.6 2 22 3.4 22 6.9Z"/></svg>
+            <span>Копировать</span>
+          </button>
+          <button class="sample-action" type="button" disabled aria-label="Копирование недоступно">Недоступно</button>
+        </article>
+      </div>
+    </section>
+  </section>
+  <section class="scenario-lab" aria-labelledby="scenario-title">
+    <h2 id="scenario-title">Пути пользователя</h2>
+    <p class="scenario-intro">Локальная симуляция: выберите путь, выполните действие, проверьте результат, отказ и выход. Для нативного приложения глобальный быстрый доступ остаётся на ⌘⇧V; браузерная симуляция запускается кнопкой.</p>
+    <div class="scenario-layout">
+      <nav class="scenario-nav" aria-label="Сценарии CrossSync">
+        <button class="scenario-tab" type="button" data-scenario="quick" aria-current="page">Быстрый буфер</button>
+        <button class="scenario-tab" type="button" data-scenario="offline">Уведомления офлайн</button>
+        <button class="scenario-tab" type="button" data-scenario="pair">QR-сопряжение</button>
+        <button class="scenario-tab" type="button" data-scenario="file">Отправить файл</button>
+        <button class="scenario-tab" type="button" data-scenario="mirror">Зеркалирование</button>
+        <button class="scenario-tab" type="button" data-scenario="search-link">Поиск ссылки</button>
+      </nav>
+      <section id="scenario-content" class="scenario-content" aria-live="polite" aria-atomic="true" aria-labelledby="scenario-view-title" tabindex="-1"></section>
+    </div>
+  </section>
+  <script>
+    const frame = document.querySelector("#window");
+    const width = document.querySelector("#width");
+    const widthValue = document.querySelector("#width-value");
+    const search = document.querySelector("#search");
+    const rows = [...document.querySelectorAll(".row")];
+    const themeToggle = document.querySelector("#theme-toggle");
+    const themeLabel = document.querySelector("#theme-label");
+    const scenarioContent = document.querySelector("#scenario-content");
+    const scenarioTabs = [...document.querySelectorAll(".scenario-tab")];
+    let selected = rows.findIndex(row => row.getAttribute("aria-selected") === "true");
+    let detailOpen = false;
+    let activeScenario = "quick";
+    let quickIndex = 0;
+    let quickOpen = false;
+    let notificationView = "history";
+    let pairingState = "waiting";
+    let fileState = "idle";
+    let mirrorState = "idle";
+    let notificationDraft = "";
+    let quickMessage = "Панель закрыта. Нажмите «Открыть быстрый буфер».";
+    let quickMessageKind = "info";
+
+    const scenarioNames = {
+      quick: "Быстрый буфер",
+      offline: "Уведомления офлайн",
+      pair: "QR-сопряжение до первой отправки",
+      file: "Отправка файла",
+      mirror: "Зеркалирование экрана",
+      "search-link": "Поиск ссылки из истории"
+    };
+
+    function status(message, kind = "info") {
+      return `<div class="scenario-status" role="${kind === "error" ? "alert" : "status"}" data-kind="${kind}">${message}</div>`;
+    }
+
+    function renderScenario() {
+      scenarioTabs.forEach(tab => {
+        const current = tab.dataset.scenario === activeScenario;
+        tab.setAttribute("aria-current", current ? "page" : "false");
+      });
+      const heading = `<h3 id="scenario-view-title">${scenarioNames[activeScenario]}</h3>`;
+      if (activeScenario === "quick") {
+        const items = [
+          ["Отчёт о стабильности сети", "Заметка · Notes · Вчера"],
+          ["Ссылка на отчёт по синхронизации", "example.com/reports/sync-performance"],
+          ["Quarterly cross-device synchronization report.pdf", "PDF · 4,8 MB"]
+        ];
+        const quickSurface = quickOpen ? `<section id="quick-surface" class="scenario-callout" role="region" aria-label="Быстрая панель буфера"><div class="scenario-toolbar"><span class="device-state"><i class="status-dot" aria-hidden="true"></i>Pixel 8 · подключён</span><span>Выберите строку · стрелки · Enter · Esc</span></div><div class="scenario-list" id="quick-list" role="listbox" aria-label="Быстрый буфер">${items.map((item, index) => `<button class="scenario-row" type="button" role="option" data-action="quick-select" data-index="${index}" aria-selected="${index === quickIndex}">${item[0]}<small>${item[1]}</small></button>`).join("")}</div><div class="scenario-actions"><button class="primary" data-action="quick-send" type="button">Enter · Вставить выбранное</button><button class="plain-action" data-action="quick-fail" type="button">Проверить отказ вставки</button><button class="plain-action" data-action="cancel" type="button">Отмена · Esc</button></div></section>` : `<div class="scenario-actions"><button class="primary" data-action="quick-open" type="button">Открыть быстрый буфер</button></div>`;
+        scenarioContent.innerHTML = `${heading}<p>Вызов в нативном приложении на Mac: ⌘⇧V. В браузерной симуляции откройте панель кнопкой.</p><div class="scenario-toolbar"><span class="device-state"><i class="status-dot" aria-hidden="true"></i>Pixel 8 · подключён</span></div>${quickSurface}<div id="scenario-message">${status(quickMessage, quickMessageKind)}</div><p class="scenario-footnote">При отказе автовставки панель закрывается, запись копируется, затем её можно вставить командой ⌘V.</p>`;
+      } else if (activeScenario === "offline") {
+        const history = notificationView === "history";
+        scenarioContent.innerHTML = `${heading}<p>Локальная история уведомлений доступна без телефона и сети. Удалённый ответ требует связи.</p><div class="scenario-toolbar"><div role="group" aria-label="Раздел уведомлений"><button class="plain-action" data-action="notify-view" data-view="active" aria-pressed="${!history}" type="button">Активные</button> <button class="plain-action" data-action="notify-view" data-view="history" aria-pressed="${history}" type="button">История</button></div><span class="device-state offline" role="status" aria-label="Телефон офлайн"><i class="status-dot" aria-hidden="true"></i>Телефон офлайн · данные сохранены</span></div>${history ? `<div class="scenario-list"><button class="scenario-row" type="button" data-action="notify-copy">DELTA · ответ в чате<small>Сохранено вчера · нажмите, чтобы скопировать текст</small></button></div><div class="scenario-actions"><button class="primary" data-action="notify-copy" type="button">Скопировать сохранённый текст</button></div>` : `<div class="scenario-callout"><b>DELTA · новый ответ</b><p>«Буду через десять минут»</p><label class="scenario-field">Ответить в контексте уведомления<textarea id="notify-draft" aria-label="Черновик ответа" placeholder="Введите ответ">${notificationDraft}</textarea></label><div class="scenario-actions"><button class="primary" data-action="notify-send" type="button">Отправить ответ</button><button class="plain-action" data-action="notify-dismiss" type="button">Закрыть уведомление</button></div></div>`}<div id="scenario-message">${status(history ? "Архив открывается офлайн." : "Черновик сохраняется до восстановления связи.")}</div><div class="scenario-actions"><button class="plain-action" data-action="cancel" type="button">Назад к буферу · Esc</button></div>`;
+      } else if (activeScenario === "pair") {
+        const linked = pairingState === "paired";
+        const pairStatus = pairingState === "error" ? status("Нет доступа к камере на Android. Разрешите камеру на телефоне и повторите сканирование.", "error") : linked ? status("Pixel 8 сопряжён. Теперь можно выполнить первую отправку.", "success") : pairingState === "cancelled" ? status("Сопряжение отменено. Устройство не добавлено; первая отправка не выполнялась.") : status("Ожидание QR-сканирования на телефоне. Код демонстрационный и не содержит ключей.");
+        scenarioContent.innerHTML = `${heading}<p>Точка входа: Устройства → Добавить устройство. Сопряжение завершается на телефоне до первой передачи.</p>${linked ? `<div class="scenario-callout"><b>Первая отправка</b><p>Тестовая заметка будет отправлена на Pixel 8.</p><div class="scenario-actions"><button class="primary" data-action="pair-first-send" type="button">Отправить тестовую заметку</button><button class="plain-action" data-action="cancel" type="button">Готово · Esc</button></div></div>` : `<div class="scenario-qr"><svg viewBox="0 0 21 21" role="img" aria-label="Демонстрационный QR-рисунок, не сканировать" shape-rendering="crispEdges"><rect width="21" height="21" fill="#fff"/><path fill="#15171a" d="M1 1h7v7H1zM3 3v3h3V3zM13 1h7v7h-7zM15 3v3h3V3zM1 13h7v7H1zM3 15v3h3v-3zM10 1h1v2h-1zM9 5h2v2H9zM10 9h2v1h-2zM13 10h2v2h-2zM17 9h1v2h-1zM9 12h2v2H9zM12 14h1v2h-1zM15 13h2v1h-2zM10 16h1v3h-1zM13 18h2v2h-2zM17 16h3v1h-3zM18 19h2v1h-2z"/></svg><p><b>Добавить Pixel 8</b><br>Откройте CrossSync на телефоне и отсканируйте QR. Этот макетный код не сканируется.</p></div><div class="scenario-actions"><button class="primary" data-action="pair-confirm" type="button">Симулировать сканирование на Android</button><button class="plain-action" data-action="pair-error" type="button">Проверить отказ разрешения</button><button class="plain-action" data-action="cancel" type="button">Отменить сопряжение · Esc</button></div>`}<div id="scenario-message">${pairStatus}</div>`;
+      } else if (activeScenario === "file") {
+        const content = fileState === "success" ? status("Файл «Отчёт.pdf» доставлен на Pixel 8.", "success") : fileState === "error" ? status("Связь прервалась на 65%. Временная копия сохранена для повтора.", "error") : fileState === "cancelled" ? status("Передача отменена. Временная копия удалена.") : status("Файл ещё не выбран.");
+        scenarioContent.innerHTML = `${heading}<p>Точка входа: кнопка «Отправить файл» в строке меню или Finder. Передача независима от истории буфера.</p><div class="scenario-callout"><b>Демонстрационный файл</b><p>Отчёт.pdf · PDF · 8,4 MB · Pixel 8</p><div class="scenario-actions"><button class="plain-action" data-action="file-choose" type="button">Выбрать файл</button><button class="primary" data-action="file-send" type="button" ${fileState === "idle" ? "disabled" : ""}>Отправить</button><button class="plain-action" data-action="file-error" type="button">Симулировать обрыв</button><button class="plain-action" data-action="file-cancel" type="button">Отменить передачу</button></div></div><div id="scenario-message">${content}</div>${fileState === "success" ? `<progress max="100" value="100" aria-label="Передача Отчёт.pdf завершена на 100 процентов"></progress>` : fileState === "error" ? `<div class="scenario-actions"><button class="primary" data-action="file-retry" type="button">Повторить отправку</button></div>` : ""}`;
+      } else if (activeScenario === "mirror") {
+        const mirrorBody = mirrorState === "active" ? `<div class="scenario-preview"><div class="phone-screen" role="img" aria-label="Демонстрация экрана Android"><b>Pixel 8 · экран Android</b><span>Синхронизация завершена</span><span>Макетный просмотр, без трансляции данных.</span></div></div><div class="scenario-actions"><button class="primary" data-action="mirror-stop" type="button">Остановить показ</button></div>${status("Показ активен. Остановка доступна на Mac и Android.", "success")}` : mirrorState === "stopped" ? `${status("Показ экрана завершён. Захват остановлен на Mac.", "success")}<div class="scenario-actions"><button class="primary" data-action="mirror-start" type="button">Начать новый показ</button></div>` : mirrorState === "error" ? `${status("Android отклонил запрос захвата экрана. Повторный запуск потребует нового подтверждения.", "error")}<div class="scenario-actions"><button class="primary" data-action="mirror-start" type="button">Запросить подтверждение снова</button><button class="plain-action" data-action="cancel" type="button">Закрыть · Esc</button></div>` : mirrorState === "cancelled" ? `${status("Ожидание отменено. Захват экрана не начинался.")}<button class="primary" data-action="mirror-start" type="button">Начать снова</button>` : `${status("Ожидание системного подтверждения на Pixel 8.")}<div class="scenario-actions"><button class="primary" data-action="mirror-confirm" type="button">Подтвердить на Android · показать экран</button><button class="plain-action" data-action="mirror-error" type="button">Симулировать отказ Android</button><button class="plain-action" data-action="cancel" type="button">Отмена · Esc</button></div>`;
+        scenarioContent.innerHTML = `${heading}<p>Точка входа: Устройства или меню CrossSync → Дублировать экран. Захват начинается только после системного подтверждения на Android.</p><div class="scenario-toolbar"><span class="device-state"><i class="status-dot" aria-hidden="true"></i>Pixel 8 · сопряжён</span><span>Просмотр экрана</span></div>${mirrorBody}`;
+      } else {
+        scenarioContent.innerHTML = `${heading}<p>Поиск ссылки из принятого макета: запрос «отчёт», затем старая запись со ссылкой, детали и возврат к тому же результату.</p><div class="scenario-callout"><b>Вход в приложении</b><p>⌘F открывает поиск. В Chrome сочетание может открыть поиск браузера, поэтому используйте кнопку перехода ниже.</p><button class="primary" data-action="search-link" type="button">Перейти к поиску ссылки</button></div>${status("Запрос, запись и позиция списка останутся на месте при переходе к подробностям и обратно.")}`;
+      }
+    }
+
+    function render() {
+      const query = search.value.trim().toLocaleLowerCase();
+      rows.forEach(row => {
+        row.hidden = !row.dataset.title.toLocaleLowerCase().includes(query)
+          && !row.querySelector(".snippet").textContent.toLocaleLowerCase().includes(query);
+      });
+      if (selected < 0 || rows[selected].hidden) {
+        selected = rows.findIndex(row => !row.hidden);
+      }
+      rows.forEach((row, index) => {
+        row.classList.toggle("selected", index === selected);
+        row.setAttribute("aria-selected", String(index === selected));
+      });
+      const row = rows[selected];
+      if (row) {
+        document.querySelector("#detail-title").textContent = row.dataset.title;
+        document.querySelector("#detail-type").textContent = row.dataset.type;
+        document.querySelector("#detail-text").textContent = row.dataset.detail.replace(/\\n/g, "\n");
+        document.querySelector("#detail-meta").textContent = row.dataset.meta;
+      }
+    }
+    width.addEventListener("input", () => {
+      const compact = Number(width.value) < 760;
+      const wasCompact = frame.classList.contains("compact");
+      frame.style.width = `${width.value}px`;
+      frame.classList.toggle("compact", compact);
+      frame.classList.toggle("show-detail", compact && detailOpen);
+      widthValue.value = `${width.value} pt · ${compact ? "компактный" : "широкий"}`;
+      if (compact && detailOpen) document.querySelector("#back").focus();
+      if (wasCompact && !compact && detailOpen) document.querySelector("#rows").focus();
+    });
+    rows.forEach((row, index) => row.addEventListener("click", () => {
+      selected = index;
+      detailOpen = true;
+      frame.classList.toggle("show-detail", Number(width.value) < 760 && detailOpen);
+      document.querySelector("#rows").focus();
+      render();
+    }));
+    search.addEventListener("input", render);
+    themeToggle.addEventListener("click", () => {
+      const isDark = document.documentElement.dataset.theme !== "dark";
+      document.documentElement.dataset.theme = isDark ? "dark" : "light";
+      themeToggle.setAttribute("aria-pressed", String(isDark));
+      themeToggle.setAttribute("aria-label", `Включить ${isDark ? "светлую" : "тёмную"} тему`);
+      themeLabel.textContent = isDark ? "Тёмная тема" : "Светлая тема";
+    });
+    document.querySelector("#back").addEventListener("click", () => {
+      detailOpen = false;
+      frame.classList.remove("show-detail");
+      document.querySelector("#rows").focus();
+    });
+    document.addEventListener("keydown", event => {
+      if (event.key === "Escape" && scenarioContent.contains(document.activeElement)) {
+        event.preventDefault();
+        cancelScenario();
+        return;
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && document.activeElement?.closest("#quick-list")) {
+        event.preventDefault();
+        quickIndex = (quickIndex + (event.key === "ArrowDown" ? 1 : -1) + 3) % 3;
+        renderScenario();
+        scenarioContent.querySelector(`[data-action="quick-select"][data-index="${quickIndex}"]`).focus();
+        return;
+      }
+      if (event.key === "Enter" && document.activeElement?.matches("[data-action='quick-select']")) {
+        event.preventDefault();
+        closeQuickSurface(`Скопировано и вставлено в прежнее приложение: ${["Отчёт о стабильности сети", "Ссылка на отчёт по синхронизации", "Quarterly cross-device synchronization report.pdf"][quickIndex]}.`, "success");
+        return;
+      }
+      if (event.key === "Escape" && detailOpen) {
+        detailOpen = false;
+        frame.classList.remove("show-detail");
+        document.querySelector("#rows").focus();
+      }
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault();
+        search.focus();
+        search.select();
+      }
+      const list = document.querySelector("#rows");
+      const focusedRow = rows.includes(document.activeElement);
+      const isListNavigation = document.activeElement === list || document.activeElement === search || focusedRow;
+      if (event.key === "Enter" && isListNavigation) {
+        detailOpen = true;
+        frame.classList.toggle("show-detail", Number(width.value) < 760);
+        list.focus();
+      }
+      if ((event.key === "ArrowDown" || event.key === "ArrowUp") && isListNavigation) {
+        event.preventDefault();
+        if (document.activeElement === search) list.focus();
+        const direction = event.key === "ArrowDown" ? 1 : -1;
+        const visible = rows.map((row, index) => row.hidden ? -1 : index).filter(index => index >= 0);
+        const position = visible.indexOf(selected);
+        if (visible.length) selected = visible[(position + direction + visible.length) % visible.length];
+        render();
+        rows[selected].scrollIntoView({ block: "nearest" });
+        rows[selected].focus();
+      }
+    });
+    function setScenarioMessage(message, kind = "info") {
+      const region = document.querySelector("#scenario-message");
+      if (region) region.innerHTML = status(message, kind);
+    }
+    function closeQuickSurface(message, kind = "info") {
+      quickOpen = false;
+      quickMessage = message;
+      quickMessageKind = kind;
+      renderScenario();
+      scenarioContent.querySelector("[data-action='quick-open']")?.focus();
+    }
+    function cancelScenario() {
+      if (activeScenario === "quick") {
+        closeQuickSurface("Быстрый буфер закрыт. Фокус вернулся к кнопке открытия.");
+        return;
+      } else if (activeScenario === "pair" && pairingState !== "paired") {
+        pairingState = "cancelled";
+      } else if (activeScenario === "file") {
+        fileState = "cancelled";
+      } else if (activeScenario === "mirror" && mirrorState !== "active") {
+        mirrorState = "cancelled";
+      } else if (activeScenario === "offline") {
+        quickMessage = "Уведомления закрыты. Черновик ответа сохранён до восстановления связи.";
+        quickMessageKind = "info";
+        activeScenario = "quick";
+      }
+      activeScenario = activeScenario === "search-link" ? "search-link" : activeScenario;
+      renderScenario();
+      const selectedTab = scenarioTabs.find(tab => tab.dataset.scenario === activeScenario);
+      selectedTab?.focus();
+    }
+    document.querySelector(".scenario-nav").addEventListener("click", event => {
+      const tab = event.target.closest("[data-scenario]");
+      if (!tab) return;
+      activeScenario = tab.dataset.scenario;
+      renderScenario();
+    });
+    scenarioContent.addEventListener("input", event => {
+      if (event.target.id === "notify-draft") notificationDraft = event.target.value;
+    });
+    scenarioContent.addEventListener("click", event => {
+      const control = event.target.closest("[data-action]");
+      if (!control) return;
+      const action = control.dataset.action;
+      if (action === "cancel") return cancelScenario();
+      if (action === "quick-open") {
+        quickOpen = true;
+        quickMessage = "Панель открыта. Выберите строку и нажмите Enter.";
+        quickMessageKind = "info";
+        renderScenario();
+        scenarioContent.querySelector("#quick-list button")?.focus();
+      } else if (action === "quick-select") {
+        quickIndex = Number(control.dataset.index);
+        quickMessage = `Выбрано: ${control.firstChild.textContent.trim()}.`;
+        quickMessageKind = "info";
+        renderScenario();
+        scenarioContent.querySelector(`[data-action="quick-select"][data-index="${quickIndex}"]`).focus();
+      } else if (action === "quick-send") {
+        closeQuickSurface(`Скопировано и вставлено в прежнее приложение: ${["Отчёт о стабильности сети", "Ссылка на отчёт по синхронизации", "Quarterly cross-device synchronization report.pdf"][quickIndex]}.`, "success");
+      } else if (action === "quick-fail") {
+        closeQuickSurface("Автовставка недоступна. Запись скопирована; вернитесь в приложение-получатель и нажмите ⌘V.", "error");
+      } else if (action === "notify-view") {
+        notificationView = control.dataset.view;
+        renderScenario();
+        scenarioContent.querySelector(`[data-action="notify-view"][data-view="${notificationView}"]`).focus();
+      } else if (action === "notify-copy") {
+        setScenarioMessage("Текст DELTA скопирован из локальной истории.", "success");
+      } else if (action === "notify-send") {
+        notificationDraft = document.querySelector("#notify-draft")?.value ?? notificationDraft;
+        setScenarioMessage(notificationDraft.trim() ? "Телефон офлайн. Ответ не отправлен; черновик сохранён. Подключитесь к сети или отмените ответ." : "Введите текст ответа перед отправкой.", "error");
+      } else if (action === "notify-dismiss") {
+        notificationView = "history";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='notify-view'][data-view='history']").focus();
+      } else if (action === "pair-confirm") {
+        pairingState = "paired";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='pair-first-send']").focus();
+      } else if (action === "pair-error") {
+        pairingState = "error";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='pair-confirm']").focus();
+      } else if (action === "pair-first-send") {
+        setScenarioMessage("Тестовая заметка доставлена на Pixel 8. Сопряжение и первая отправка завершены.", "success");
+      } else if (action === "file-choose") {
+        fileState = "chosen";
+        renderScenario();
+        setScenarioMessage("Выбран демонстрационный файл «Отчёт.pdf» (8,4 MB).", "success");
+      } else if (action === "file-send" || action === "file-retry") {
+        fileState = "success";
+        renderScenario();
+      } else if (action === "file-error") {
+        fileState = "error";
+        renderScenario();
+      } else if (action === "file-cancel") {
+        fileState = "cancelled";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='file-choose']").focus();
+      } else if (action === "mirror-confirm") {
+        mirrorState = "active";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='mirror-stop']").focus();
+      } else if (action === "mirror-error") {
+        mirrorState = "error";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='mirror-start']").focus();
+      } else if (action === "mirror-start") {
+        mirrorState = "idle";
+        renderScenario();
+        scenarioContent.querySelector("[data-action='mirror-confirm']").focus();
+      } else if (action === "mirror-stop") {
+        mirrorState = "stopped";
+        renderScenario();
+      } else if (action === "search-link") {
+        activeScenario = "search-link";
+        search.value = "отчёт";
+        selected = 0;
+        detailOpen = false;
+        frame.classList.remove("show-detail");
+        width.value = "1040";
+        width.dispatchEvent(new Event("input"));
+        render();
+        rows[0].scrollIntoView({ block: "nearest" });
+        setScenarioMessage("Найдена ссылка «Ссылка на отчёт по синхронизации». Нажмите Enter, чтобы открыть подробности.", "success");
+        rows[0].focus();
+      }
+    });
+    width.dispatchEvent(new Event("input"));
+    render();
+    renderScenario();
+  </script>
+</body>
+</html>

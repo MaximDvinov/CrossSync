@@ -8,6 +8,8 @@ import com.cross.sync.clipboard.presentation.ClipboardViewModel
 import com.cross.sync.clipboard.presentation.model.CategoryStable
 import com.cross.sync.clipboard.presentation.model.CopiedDataStable
 import com.cross.sync.notifications.domain.entity.SyncedNotification
+import com.cross.sync.notifications.domain.usecase.ObserveNotificationsUseCase
+import com.cross.sync.notifications.presentation.NotificationActionState
 import com.cross.sync.notifications.presentation.NotificationState
 import com.cross.sync.notifications.presentation.NotificationViewModel
 import com.cross.sync.setting.presentation.DesktopSettingViewModel
@@ -16,11 +18,13 @@ import com.cross.sync.setting.domain.DesktopNotificationDelivery
 import com.cross.sync.syncing.domain.entity.PairingState
 import com.cross.sync.theme.AppThemeMode
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 class StateSubscription internal constructor(private val job: Job) {
@@ -51,16 +55,25 @@ class ClipboardScreenModel internal constructor(private val model: ClipboardView
             else -> current.categories.firstOrNull { it.id == id }
         })
     }
+    fun searchHistory(query: String) = model.searchHistory(query)
+    fun loadMoreHistory() = model.loadMoreCopiedData()
     fun copy(id: Long, completed: (String?) -> Unit) {
-        val item = current.copiedDataList.firstOrNull { it.id == id } ?: return
+        copyWithRevision(id) { error, _ -> completed(error) }
+    }
+    fun copyWithRevision(id: Long, completed: (String?, String?) -> Unit) {
+        val item = current.copiedDataList.firstOrNull { it.id == id }
+        if (item == null) {
+            completed("This clipboard item is no longer available", null)
+            return
+        }
         owner.scope.launch {
             try {
-                model.copyCopiedData(item)
-                completed(null)
-            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                val revision = model.copyCopiedData(item)
+                completed(null, revision?.toString())
+            } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                completed(error.message ?: "Unable to copy this item")
+                completed(error.message ?: "Unable to copy this item", null)
             }
         }
     }
@@ -68,41 +81,88 @@ class ClipboardScreenModel internal constructor(private val model: ClipboardView
     fun moveToCategory(id: Long, categoryId: Long) {
         current.copiedDataList.firstOrNull { it.id == id }?.let { model.moveCopiedDataToCategory(categoryId, it) }
     }
+    fun setPinned(id: Long, pinned: Boolean) = model.setPinned(id, pinned)
     fun clear() = model.clearAll()
     fun close() = owner.close()
 }
 
-class SettingsScreenModel internal constructor(private val model: DesktopSettingViewModel, private val owner: ScreenOwner) {
+class SettingsScreenModel internal constructor(
+    private val model: DesktopSettingViewModel,
+    private val owner: ScreenOwner,
+    private val refreshRules: () -> Unit,
+    private val claimPairing: () -> Boolean,
+    private val releasePairing: () -> Boolean,
+) {
     val current: SettingState get() = model.state.value
     val qrCode: String? get() = (current.pairingState as? PairingState.QrCodeGenerated)?.qrCode
     val pairingConnected: Boolean get() = current.pairingState is PairingState.Connected
     val pairingError: String? get() = (current.pairingState as? PairingState.Error)?.message
     fun watch(receive: (SettingState) -> Unit) = owner.watch(model.state, receive)
     fun setTheme(value: String) = model.setThemeMode(AppThemeMode.fromStoredValue(value))
+    fun setClipboardImagesEnabled(enabled: Boolean) = model.setClipboardImagesEnabled(enabled)
+    fun setSyncPaused(paused: Boolean) = model.setSyncPaused(paused)
+    fun setNotificationRule(packageName: String, value: String) {
+        model.setNotificationRule(packageName, value)
+        refreshRules()
+    }
     fun setDelivery(value: String) = model.setDesktopNotificationDelivery(DesktopNotificationDelivery.fromStoredValue(value))
     fun toggleAutoStart() = model.toggleLaunchAtSystemStartup()
     fun setAutoStart(enabled: Boolean) = model.setLaunchAtSystemStartup(enabled)
     fun setRetention(days: Int) = model.setClipboardAutoClearTimeout(days)
     fun setQuickSize(size: Int) = model.setQuickAccessHistorySize(size)
     fun setNotificationRetention(days: Int) = model.setNotificationHistoryRetention(days)
+    fun isCategorySynced(id: Long): Boolean = model.isCategorySynced(id)
+    fun setCategorySynced(id: Long, enabled: Boolean) = model.setCategorySynced(id, enabled)
     fun addCategory(name: String) = model.addCategory(name)
     fun renameCategory(id: Long, name: String) = model.renameCategory(id, name)
     fun deleteCategory(id: Long) = model.deleteCategory(id)
     fun exclude(id: String) = model.addExcludedApplication(id)
     fun include(id: String) = model.removeExcludedApplication(id)
-    fun pair() = model.pairingDevice()
-    fun cancelPairing() = model.qrCodeCancel()
+    fun pair(): Boolean {
+        if (!claimPairing()) return false
+        model.pairingDevice()
+        return true
+    }
+
+    fun cancelPairing() {
+        if (releasePairing()) model.qrCodeCancel()
+    }
     fun unpair(id: String) = model.unpairDevice(id)
-    fun close() { model.qrCodeCancel(); owner.close() }
+    fun close() { cancelPairing(); owner.close() }
 }
 
-class NotificationsScreenModel internal constructor(private val model: NotificationViewModel, private val owner: ScreenOwner) {
+class NotificationsScreenModel internal constructor(
+    private val model: NotificationViewModel,
+    private val owner: ScreenOwner,
+    private val observeNotifications: ObserveNotificationsUseCase,
+) {
     val current: NotificationState get() = model.state.value
     fun watch(receive: (NotificationState) -> Unit) = owner.watch(model.state, receive)
+    fun watchActions(receive: (NotificationActionState) -> Unit) = owner.watch(model.actions, receive)
     fun dismiss(notification: SyncedNotification) = model.dismiss(notification)
     fun open(notification: SyncedNotification) = model.open(notification)
     fun invoke(notification: SyncedNotification, index: Int) = model.invoke(notification, index)
-    fun reply(notification: SyncedNotification, index: Int, text: String) = model.reply(notification, index, text)
+    fun reply(notification: SyncedNotification, index: Int, text: String, attemptId: String) =
+        model.reply(notification, index, text, attemptId)
+    fun handleSystemAction(id: String, index: Int, reply: String?, attemptId: String, onUnavailable: () -> Unit) {
+        owner.scope.launch {
+            val notification = try {
+                observeNotifications().first().firstOrNull { NativePresentation.notificationId(it) == id }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                onUnavailable()
+                return@launch
+            }
+            if (notification == null) {
+                onUnavailable()
+            } else if (reply != null) {
+                model.reply(notification, index, reply, attemptId)
+            } else {
+                model.invoke(notification, index)
+            }
+        }
+    }
     fun clear() = model.clearHistory()
     fun close() = owner.close()
 }

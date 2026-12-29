@@ -5,16 +5,17 @@ import com.cross.sync.notifications.domain.entity.SyncedNotification
 import com.cross.sync.notifications.domain.repository.NotificationRepository
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlin.time.Clock
 
 class NotificationRepositoryImpl(
     private val dao: NotificationDao,
 ) : NotificationRepository {
     override suspend fun upsert(notification: SyncedNotification) {
-        dao.upsertFromDevice(notification.toEntity())
+        dao.upsertFromDevice(notification.toEntity(), Clock.System.now().toEpochMilliseconds())
     }
 
     override suspend fun markRemoved(deviceId: String, notificationKey: String, removedAt: Long) {
-        dao.markRemoved(deviceId, notificationKey, removedAt)
+        dao.markRemoved(deviceId, notificationKey, removedAt, Clock.System.now().toEpochMilliseconds())
     }
 
     override suspend fun markRead(deviceId: String, notificationKey: String) {
@@ -26,7 +27,7 @@ class NotificationRepositoryImpl(
     }
 
     override suspend fun reconcileActive(deviceId: String, activeKeys: List<String>, capturedAt: Long) {
-        dao.reconcileActive(deviceId, activeKeys, capturedAt)
+        dao.reconcileActive(deviceId, activeKeys, capturedAt, Clock.System.now().toEpochMilliseconds())
     }
 
     override suspend fun clear() {
@@ -44,4 +45,6 @@ class NotificationRepositoryImpl(
     override fun observeActiveNotifications(): Flow<List<SyncedNotification>> {
         return dao.observeActive().map { notifications -> notifications.map { it.toDomain() } }
     }
+
+    override fun observeLastSyncAt(): Flow<Long?> = dao.observeLastSyncedAt()
 }
