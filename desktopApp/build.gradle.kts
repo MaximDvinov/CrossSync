@@ -21,7 +21,7 @@ plugins {
     alias(libs.plugins.kotlin.jvm)
 }
 
-val appVersion = providers.gradleProperty("appVersion").orElse("2.0.0").get()
+val appVersion = providers.gradleProperty("appVersion").orElse("2.0.1").get()
 
 kotlin {
     jvmToolchain(21)

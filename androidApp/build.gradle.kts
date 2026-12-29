@@ -3,8 +3,8 @@ plugins {
     alias(libs.plugins.android.application)
 }
 
-val appVersion = providers.gradleProperty("appVersion").orElse("2.0.0").get()
-val appVersionCode = providers.gradleProperty("appVersionCode").orElse("20000").get().toInt()
+val appVersion = providers.gradleProperty("appVersion").orElse("2.0.1").get()
+val appVersionCode = providers.gradleProperty("appVersionCode").orElse("20001").get().toInt()
 val releaseStoreFile = providers.environmentVariable("ANDROID_KEYSTORE_FILE").orNull
 
 android {
