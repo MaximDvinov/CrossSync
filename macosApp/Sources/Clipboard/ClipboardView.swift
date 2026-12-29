@@ -636,7 +636,9 @@ private struct ClipboardCategoryPicker: View {
             control.controlSize = compact ? .regular : .large
             control.segmentDistribution = .fit
             control.trackingMode = .selectOne
+            #if compiler(>=6.4)
             if #available(macOS 27, *) { control.role = .valueSelection }
+            #endif
             control.setAccessibilityLabel(String(localized: "Clipboard category"))
             control.target = control
             control.action = #selector(CategoryControl.selectionChanged)
